@@ -1,0 +1,96 @@
+# Road Crash Multiplayer
+
+A Road Rash–style motorcycle combat racer for the browser. One person hosts, shares the link, and up to 4 riders race (plus up to 8 AI riders) while punching, clubbing and chaining each other off their bikes.
+
+## Run it
+
+```bash
+npm install
+npm start          # http://localhost:3000  (set PORT=xxxx to change)
+```
+
+1. Open the page, enter a name, click **Host a race**.
+2. Copy the room link from the lobby and send it to friends (max 4 riders per room).
+3. Pick the track, length and number of AI riders, then hit **Start race**.
+
+### Letting friends join
+
+`localhost` links only work on your own machine. Options:
+
+- **Same Wi‑Fi/LAN:** the server prints a `LAN: http://192.168.x.x:3000` address on startup. Open the game from that address so the share link uses it.
+- **Over the internet, quick:** run a tunnel and open the game from the public URL it prints, e.g. `cloudflared tunnel --url http://localhost:3000` or `npx localtunnel --port 3000`.
+- **Permanent:** deploy to any Node host that supports WebSockets (Render, Railway, Fly.io…). The start command is `npm start`; the app respects `PORT`.
+
+## Controls
+
+Ctrl also jumps, but **Ctrl+W closes the browser tab** (the game asks you to confirm during a race) and on macOS **Ctrl+arrow keys switch desktops**. Shift avoids both.
+
+| Key | Action |
+| --- | --- |
+| ↑ / W | Throttle |
+| ↓ / S | Brake |
+| ← → / A D | Steer |
+| Z / J | Attack left |
+| X / K | Attack right |
+| Space | Attack nearest rider |
+| Hold any attack key | Tuck behind the windscreen (+20% top speed, drains stamina) |
+| Shift / Ctrl | Jump: tap for a hop, hold for a big jump |
+| C / L | Pour your oil can behind you |
+| M | Mute everything |
+| N | Music on/off |
+
+**Phones and tablets** (landscape only; portrait shows a "turn your phone" screen, and Android goes fullscreen and locks to landscape):
+
+- **Left thumb, floating joystick:** touch anywhere on the left side and keep your finger down, then drag. Up = gas, down = brake, sideways = steer, all analog. For example, 11 o'clock = accelerate and steer left, and 3 o'clock = coast and steer hard right.
+- **Right thumb:** **HIT** (swings at the nearest rider) and **JUMP** (tap for a hop, hold for a big jump).
+
+## Music
+
+Drop MP3/OGG files into `public/assets/music/` and list them in `public/assets/music/playlist.json`:
+
+```json
+["track1.mp3", "track2.mp3"]
+```
+
+Tracks play in order during races (starting at a random one) and loop. An empty list means no music.
+
+## Gameplay
+
+- **Weapons:** fists by default. Glowing **club**, **crowbar** and **chain** pickups lie on the road. Ride over one to grab it. It disappears for everyone and comes back after 25 s. Knocking out an armed rider also steals their weapon, and getting knocked out costs you yours.
+
+  | Weapon | Damage | Reach | Knockback |
+  | --- | --- | --- | --- |
+  | Fists | 9 | short | light |
+  | Club | 15 | medium | medium |
+  | Crowbar | 18 | medium+ | heavy |
+  | Chain | 21 | long | heaviest |
+
+- **Durability:** a picked-up or stolen weapon breaks after 5 hits that land, and you're back to fists. The cop's baton never breaks.
+- **Oil slick:** oil cans are road pickups, and you can carry one alongside your weapon. Press C (or OIL on mobile) to pour a slick behind you. It lasts 20 s. Anyone else who rides over it spins out: a strong wobble, a sideways shove, 30% speed lost, and weak steering for ~1.6 s. If the spin throws them into traffic, you get the credit. You can't slip on your own oil, and jumping clears it. AI riders use oil too.
+- **Revenge:** whoever knocks you out becomes your revenge target, marked by a red crosshair only you can see. Your next 3 hits on them do double damage (**x2!**, or **x6!** if they're exhausted). AI riders hold grudges too and go after whoever knocked them out.
+- **Pedestrians:** people cross the road. Hitting one doesn't crash you, but it drains all your stamina (you're exhausted) and costs half your current health. They go flying and walk back in 20 s later. You can jump over them.
+- **Knockback:** every hit shoves the victim sideways and cuts their steering for about 1–1.5 s (longer with heavier weapons). Use it to push riders into traffic or roadside objects. The kill feed credits you ("X slammed Y into traffic!").
+- **Stamina:** the yellow bar under your health. Each strike costs 1/5. A **tap** jump (hop) costs 1/3 and clears cars and vans. **Holding** the jump key stretches it into a big jump for 1/2 in total, which clears trucks. Stamina refills 1/5 every 2 s, with a 1 s pause after you run dry. At zero you're **exhausted**: you take ×3 damage and steering gets much heavier. The opponent's bar shows when they're exhausted, which is your moment to strike.
+- **Tuck (hide from the wind):** hold an attack key (or HIT on mobile) to tuck. It drains 1/10 stamina every 0.5 s and lets you go 20% past top speed (stacks with the wind trace). Hold too long and you run dry, which leaves you exhausted. A quick tap still strikes. Strikes fire when you release the key, so a hold can become a tuck.
+- **Health regen:** after 5 s without taking damage, health slowly refills (2 per second).
+- **Hit feedback:** every hit shows a floating damage number (red **x3!** on exhausted riders), a starburst, weapon-colored sparks, and a white flash on the victim.
+- **Jumping:** in the air throttle and brake do nothing (you coast), steering is reduced, and nobody can hit you. Time it: jump earlier the faster you're closing on traffic, especially oncoming trucks.
+- **Wind trace (slipstream):** every racer leaves wind streaks behind them. Ride along the path a rider took (the streaks follow their line through curves and lane changes, up to ~100 road segments back) and your top speed goes up 10% (150 → 165 MPH). The boost lingers briefly after you leave the trail. Only human players get the boost, which helps them catch the pack and start a fight.
+- **The cop:** rides a much stronger bike (180 MPH top speed, 4× acceleration) so it can always catch the leader. From 20 s in, a police rider spawns behind whoever is in 1st place (human or AI) and hunts only them with a baton. It switches when the lead changes. It has 1/3 of a normal rider's health, and anyone can fight back. A cop that gets knocked out, crashes, or falls far behind disappears and returns 15–25 s later. Taking one down pays a $250 bounty. Listen for the siren.
+- **Handling:** the faster you go, the less the bike turns, and leaning costs speed. Hard curves need you to back off to ~115 MPH, medium ones to ~125.
+- **Crashes:** hitting traffic (same direction or oncoming) or roadside objects throws you off the bike. You're back on after a couple of seconds, with a short invulnerability blink.
+- **Offroad** slows you down hard.
+- **Prize money** goes to finishers by position and builds up across races in the room (season standings on the results screen).
+- AI riders rubber-band to stay near the humans, pick fights, and also crash.
+
+## How it works
+
+- `server.js` – static file server plus a WebSocket server (`/ws`). It owns rooms, the lobby, the race clock, AI riders, hit routing, knockouts/loot and results.
+- `shared/game.js` – code shared by server and browser: seeded track generation, deterministic traffic, rider physics, collisions and combat rules. Both sides build the same track and traffic from the race seed, so only rider states go over the wire.
+- `public/` – canvas pseudo-3D renderer (segment-projected road, like the 16/32-bit racers), procedurally drawn sprites, WebAudio engine/impact sounds, HUD and lobby UI.
+
+Each client simulates its own bike and sends its state 20×/s. Other riders are interpolated about 100 ms behind. Hits are detected by the attacker and applied by the victim (players) or the server (bots). The client is trusted, which is fine for friends but not cheat-proof.
+
+## Art credits
+
+Rider sprites in `public/assets/biker.png` are from Sega Genesis *Road Rash* (© Electronic Arts), ripped by Kimono. They're used here for a private fan project only. Swap them out before publishing the game anywhere public. Cars, scenery and HUD are drawn in code.
