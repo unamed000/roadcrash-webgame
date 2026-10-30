@@ -2,13 +2,14 @@ export const SEG = 200;
 export const RUMBLE = 3;
 export const ROAD_W = 2000;
 export const LANES = 3;
-export const MAX_SPEED = SEG * 60;
+export const TOP_MPH = 80;
+export const MAX_SPEED = SEG * 32;
 export const ACCEL = MAX_SPEED / 12;
 export const BRAKE = -MAX_SPEED;
 export const DECEL = -MAX_SPEED / 15;
 export const OFFROAD_DECEL = -MAX_SPEED / 1.5;
 export const OFFROAD_LIMIT = MAX_SPEED / 4;
-export const CENTRIFUGAL = 0.25;
+export const CENTRIFUGAL = 0.135;
 export const MAX_HEALTH = 100;
 export const CRASH_TIME = 0.5;
 export const INVULN_TIME = 1.8;
@@ -94,9 +95,9 @@ export const COP = {
 
 export const PATROL = { firstSpawn: 10, stagger: 4, respawnMin: 8, respawnMax: 16, chaseTime: 30 };
 export const ARMOR = {
-  name: 'Armored car', firstSpawn: 25, stagger: 10, respawnMin: 15, respawnMax: 25, killRespawn: 10, health: 200, waitAhead: SEG * 150, waitClose: SEG * 25,
+  name: 'Armored car', firstSpawn: 25, stagger: 10, respawnMin: 15, respawnMax: 25, killRespawn: 10, health: 200, waitAhead: SEG * 150, waitClose: SEG * 13,
   lead: SEG * 5, holdMin: 1.5, holdMax: 3, warn: 2, brakeTime: 1.3, brakeDecel: MAX_SPEED * 1.6, brakeTo: 0.12,
-  cycles: 3, bounty: 500, passSpeed: SEG * 18, passX: 0.5, turn: 0.45, leaveTime: 6,
+  cycles: 3, bounty: 500, passSpeed: SEG * 10, passX: 0.5, turn: 0.45, leaveTime: 6,
 };
 export const isArmor = (id) => typeof id === 'string' && id.startsWith('armor');
 export const isCop = (id) => typeof id === 'string' && id.startsWith('cop');
@@ -529,9 +530,9 @@ export function stepRider(r, input, dt, track, traffic) {
   r.kx *= Math.exp(-KNOCK_DECAY * dt);
 
   if (throttle > 0) r.speed += (ACCEL * (r.accelMul || 1) * dt * (1 - 0.55 * ratio) + (r.drafting ? WIND.accel * dt : 0) + (r.tuck ? TUCK_ACCEL * dt : 0)) * throttle;
-  if (r.jetT > 0) r.speed += JET.accel * dt;
   else if (brake > 0) r.speed += BRAKE * dt * brake;
   else r.speed += DECEL * dt;
+  if (r.jetT > 0) r.speed += JET.accel * dt;
 
   if (Math.abs(r.x) > 1.05 && r.speed > OFFROAD_LIMIT) r.speed += OFFROAD_DECEL * dt;
   if (r.speed > top) r.speed = Math.max(top, r.speed - MAX_SPEED * 0.12 * dt);

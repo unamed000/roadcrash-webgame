@@ -1856,7 +1856,7 @@ function drawHud() {
   hudText(`${ordinal(pos)}`, 20, 56, 44, '#f8d820');
   hudText(`/${ranked.length}`, 20 + hud.measureText(ordinal(pos)).width + 8, 56, 24, '#fff');
   hudText(fmtTime(me.fin || Math.max(0, t)), 20, 88, 22, '#fff');
-  hudText(`${Math.round((me.speed / G.MAX_SPEED) * 150)}`, HW - 80, 56, 44, me.tuck ? TUCK_GLOW : me.boostT > 0 ? '#7fe0ff' : '#fff', 'right');
+  hudText(`${Math.round((me.speed / G.MAX_SPEED) * G.TOP_MPH)}`, HW - 80, 56, 44, me.tuck ? TUCK_GLOW : me.boostT > 0 ? '#7fe0ff' : '#fff', 'right');
   hudText('MPH', HW - 20, 56, 20, '#f8d820', 'right');
   if (me.boostT > 0 || me.tuck) {
     hud.fillStyle = 'rgba(200,240,255,0.55)';
