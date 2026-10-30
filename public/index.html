@@ -19,6 +19,7 @@
         <label class="sa-field"><span>NAME</span><input id="name" maxlength="14" placeholder="RIDER" autocomplete="off" spellcheck="false"></label>
         <button id="joinBtn" class="sa-item hidden">JOIN RACE</button>
         <button id="hostBtn" class="sa-item">HOST A RACE</button>
+        <button id="browseBtn" class="sa-item">BROWSE RACES</button>
         <div class="sa-field sa-code-row">
           <input id="codeInput" maxlength="5" placeholder="ROOM CODE" autocomplete="off" spellcheck="false">
           <button id="codeBtn" class="sa-item sa-small">JOIN</button>
@@ -72,6 +73,18 @@
         <span><kbd>M</kbd> MUTE</span>
         <span><kbd>N</kbd> MUSIC</span>
       </div>
+    </div>
+  </section>
+
+  <section id="browse" class="screen hidden">
+    <div class="sa-panel">
+      <header class="sa-head">
+        <h2>BROWSE RACES</h2>
+        <button id="refreshBtn" class="sa-item sa-small">REFRESH</button>
+      </header>
+      <ul id="roomList"></ul>
+      <p id="roomEmpty" class="sa-hint hidden">NO OPEN RACES RIGHT NOW. HOST ONE!</p>
+      <button id="browseBack" class="sa-item">&lt; BACK</button>
     </div>
   </section>
 

@@ -52,7 +52,8 @@ const IS_TOUCH = matchMedia('(hover: none) and (pointer: coarse)').matches;
 document.body.classList.toggle('touch', IS_TOUCH);
 
 function showScreen(id) {
-  for (const s of ['menu', 'lobby', 'results']) $(s).classList.toggle('hidden', s !== id);
+  for (const s of ['menu', 'lobby', 'results', 'browse']) $(s).classList.toggle('hidden', s !== id);
+  if (id !== 'browse') clearInterval(browseTimer);
   $('touch').classList.toggle('hidden', id !== null || !IS_TOUCH);
   if (id === null) resetStick();
 }
@@ -119,6 +120,9 @@ function onMessage(m) {
       break;
     case 'error':
       toast(m.msg);
+      break;
+    case 'roomList':
+      renderRoomList(m.rooms);
       break;
     case 'closed':
       onRoomClosed(m.reason);
@@ -277,6 +281,45 @@ $('codeBtn').onclick = () => {
   if (code.length === 5) act({ t: 'join', roomId: code });
   else toast('Room codes are 5 characters');
 };
+let browseTimer = 0;
+$('browseBtn').onclick = async () => {
+  try {
+    await connect();
+  } catch (e) {
+    return toast(e.message);
+  }
+  showScreen('browse');
+  renderRoomList(null);
+  send({ t: 'rooms' });
+  clearInterval(browseTimer);
+  browseTimer = setInterval(() => send({ t: 'rooms' }), 3000);
+};
+$('refreshBtn').onclick = () => send({ t: 'rooms' });
+$('browseBack').onclick = () => showScreen('menu');
+
+function renderRoomList(list) {
+  const ul = $('roomList');
+  ul.innerHTML = '';
+  $('roomEmpty').classList.toggle('hidden', !list || list.length > 0);
+  if (!list) {
+    const li = document.createElement('li');
+    li.textContent = 'LOOKING FOR RACES...';
+    ul.appendChild(li);
+    return;
+  }
+  for (const r of list) {
+    const li = document.createElement('li');
+    li.tabIndex = 0;
+    li.innerHTML = `<span class="code">${r.id}</span><span><span class="host"></span><br><span class="meta"></span></span><span class="count">${r.players}/${r.max}</span><span>JOIN</span>`;
+    li.querySelector('.host').textContent = `${r.host}'s race`;
+    li.querySelector('.meta').textContent = `${r.track} · ${r.length} · ${r.bots ? r.bots + ' AI' : 'no AI'}`;
+    const join = () => act({ t: 'join', roomId: r.id });
+    li.onclick = join;
+    li.onkeydown = (e) => e.key === 'Enter' && join();
+    ul.appendChild(li);
+  }
+}
+
 $('codeInput').addEventListener('keydown', (e) => e.key === 'Enter' && $('codeBtn').click());
 nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (urlRoom ? $('joinBtn') : $('hostBtn')).click());
 

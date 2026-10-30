@@ -950,6 +950,10 @@ function handle(ws, m) {
     openRoom(ws, roomCode(), m.name);
     return;
   }
+  if (m.t === 'rooms') {
+    send(ws, { t: 'roomList', rooms: openRooms() });
+    return;
+  }
   if (m.t === 'join') {
     const code = String(m.roomId || '').toUpperCase();
     const room = rooms.get(code);
@@ -972,6 +976,22 @@ function handle(ws, m) {
   const isHost = room.hostId === ws.id;
   if (IDLE_ACTIONS.has(m.t)) room.lastActive = Date.now();
   handleRoom(ws, m, room, me, isHost);
+}
+
+function openRooms() {
+  return [...rooms.values()]
+    .filter((r) => r.phase === 'lobby' && r.players.size >= 1 && r.players.size < G.MAX_PLAYERS)
+    .sort((a, b) => b.players.size - a.players.size || b.lastActive - a.lastActive)
+    .slice(0, 50)
+    .map((r) => ({
+      id: r.id,
+      host: r.players.get(r.hostId)?.name || '???',
+      players: r.players.size,
+      max: G.MAX_PLAYERS,
+      track: G.THEMES[r.config.theme]?.name || r.config.theme,
+      length: r.config.length,
+      bots: r.config.bots,
+    }));
 }
 
 function openRoom(ws, id, name) {
