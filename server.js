@@ -323,7 +323,7 @@ function stepMissiles(room, dt, view) {
     if (now - m.born > G.MISSILE.life * 1000) return false;
     let tg = m.tg && view.find((r) => r.id === m.tg);
     if (!tg || tg.state !== 'riding' || tg.fin) tg = retarget(room, m, m.z, view);
-    if (tg) m.speed = tg.speed + G.MISSILE.closing;
+    if (tg) m.speed = tg.speed + (tg.z - m.z > G.MISSILE.near ? G.MISSILE.cruise : G.MISSILE.closing);
     m.z += m.speed * dt;
     if (!tg) {
       m.lostAt ||= now;

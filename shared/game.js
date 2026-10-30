@@ -51,7 +51,7 @@ export const WEAPONS = {
 export const WEAPON_TYPES = ['club', 'crowbar', 'chain'];
 export const WEAPON_DURABILITY = 5;
 export const OIL = { life: 20, len: SEG * 0.9, half: 0.16, stun: 1.6, kick: 1.1, slow: 0.7, behind: SEG * 1.2 };
-export const MISSILE = { closing: SEG * 14, life: 12, dmg: 30, dodgeAlt: 150, alt: 170, turn: 1.6, lead: SEG * 0.5, range: SEG * 80 };
+export const MISSILE = { closing: SEG * 14, cruise: SEG * 70, near: SEG * 30, life: 25, dmg: 30, dodgeAlt: 150, alt: 170, turn: 1.6, lead: SEG * 0.5 };
 export const ITEMS = ['oil', 'missile'];
 export const REVENGE = { hits: 3, mult: 2 };
 export const PED = { span: 1.3, hitHalf: 0.09, respawn: 20, px: 11 };
@@ -622,7 +622,7 @@ export function missileTarget(z, riders, skip) {
   let best = null;
   for (const r of riders) {
     if (r.cop || r.fin || r.state !== 'riding' || skip(r.id)) continue;
-    if (r.z <= z || r.z - z > MISSILE.range) continue;
+    if (r.z <= z) continue;
     if (!best || r.z < best.z) best = r;
   }
   return best;

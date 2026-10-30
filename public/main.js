@@ -4,8 +4,9 @@ import { initAudio, toggleMute, startEngine, stopEngine, setEngine, setSiren, sf
 
 const HW = 960;
 const HH = 540;
-const W = 320;
-const H = 180;
+const W = 480;
+const H = 270;
+const PX = HW / W;
 const TUCK_GLOW = '#3fa9ff';
 const PIXEL_FONT = "'Press Start 2P', monospace";
 const STEP = 1 / 60;
@@ -13,8 +14,8 @@ const FOV = 100;
 const CAMERA_HEIGHT = 1000;
 const CAMERA_DEPTH = 1 / Math.tan(((FOV / 2) * Math.PI) / 180);
 const PLAYER_Z = CAMERA_HEIGHT * CAMERA_DEPTH;
-const DRAW_DISTANCE = 300;
-const FOG_DENSITY = 5;
+const DRAW_DISTANCE = 420;
+const FOG_DENSITY = 3.5;
 const MAX_PREDICT_S = 0.35;
 const SEND_MS = 50;
 
@@ -772,6 +773,7 @@ function update(dt) {
   if (pressed.oil && me.item && me.state === 'riding' && !me.fin) {
     if (me.item === 'missile' && !G.missileTarget(me.z, game.remote, () => false)) {
       sfx.deny();
+      say('NO ONE AHEAD', '#c8c8c8', 0.8);
     } else {
       me.item = null;
       send({ t: 'use' });
@@ -927,8 +929,8 @@ function drawDamageNumbers(nowMs) {
     if (age > 1) continue;
     const pop = age < 0.12 ? 1.6 - age * 5 : 1;
     const size = Math.round((f.crit ? 20 : 14) * pop);
-    const x = (f.box.dx + f.box.dw * (0.5 + f.side * 0.25)) * 3;
-    const y = f.box.dy * 3 - 6 - age * 70;
+    const x = (f.box.dx + f.box.dw * (0.5 + f.side * 0.25)) * PX;
+    const y = f.box.dy * PX - 6 - age * 70;
     hud.globalAlpha = age > 0.65 ? Math.max(0, 1 - (age - 0.65) / 0.35) : 1;
     hud.font = `${size}px ${PIXEL_FONT}`;
     const tag = f.crit && f.rev ? ' x6!' : f.crit ? ' x3!' : f.rev ? ' x2!' : '';
@@ -1644,9 +1646,9 @@ function drawHud() {
   hud.textAlign = 'center';
   for (const tag of game.tags) {
     hud.fillStyle = '#000';
-    hud.fillText(tag.name, tag.x * 3 + 2, tag.y * 3 - 4);
+    hud.fillText(tag.name, tag.x * PX + 2, tag.y * PX - 4);
     hud.fillStyle = tag.color;
-    hud.fillText(tag.name, tag.x * 3, tag.y * 3 - 6);
+    hud.fillText(tag.name, tag.x * PX, tag.y * PX - 6);
   }
 
   hudText(`${ordinal(pos)}`, 20, 56, 44, '#f8d820');
