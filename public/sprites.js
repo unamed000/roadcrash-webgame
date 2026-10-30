@@ -386,7 +386,42 @@ function drawCar(ctx, W, H, type, color, front, night) {
   ctx.fillRect(14, tireY, 30, 18);
   ctx.fillRect(W - 44, tireY, 30, 18);
 
-  if (type === 'truck') {
+  if (type === 'armored') {
+    ctx.fillStyle = '#0c0f16';
+    ctx.fillRect(4, 18, W - 8, H - 34);
+    ctx.fillStyle = '#232a3a';
+    ctx.fillRect(8, 22, W - 16, H - 42);
+    ctx.fillStyle = '#2f3850';
+    ctx.fillRect(8, 22, W - 16, 10);
+    ctx.fillStyle = '#0c0f16';
+    ctx.fillRect(W / 2 - 2, 32, 4, H - 54);
+    ctx.fillStyle = '#e8e8f0';
+    ctx.fillRect(12, 60, W - 24, 22);
+    ctx.fillStyle = '#10182c';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('POLICE', W / 2, 78);
+    ctx.fillStyle = '#0c0f16';
+    for (const x of [24, W - 60]) {
+      ctx.fillRect(x, 38, 36, 16);
+      ctx.fillStyle = '#5a6a88';
+      for (let i = 0; i < 4; i++) ctx.fillRect(x + 3 + i * 9, 40, 3, 12);
+      ctx.fillStyle = '#0c0f16';
+    }
+    ctx.fillStyle = '#60687a';
+    ctx.fillRect(0, H - 44, W, 14);
+    ctx.fillStyle = '#383e4c';
+    for (let x = 6; x < W; x += 22) ctx.fillRect(x, H - 42, 10, 10);
+    ctx.fillStyle = '#7a1010';
+    ctx.fillRect(12, 90, 22, 14);
+    ctx.fillRect(W - 34, 90, 22, 14);
+    ctx.fillStyle = '#0c0f16';
+    ctx.fillRect(W / 2 - 40, 6, 80, 14);
+    ctx.fillStyle = '#801818';
+    ctx.fillRect(W / 2 - 38, 8, 38, 10);
+    ctx.fillStyle = '#182c80';
+    ctx.fillRect(W / 2, 8, 38, 10);
+  } else if (type === 'truck') {
     if (front) {
       roundRect(ctx, 22, 10, W - 44, 80, 10);
       ctx.fillStyle = color;
@@ -463,7 +498,7 @@ export function carSprite(type, color, front, night) {
   const key = `c|${type}|${color}|${front}|${night}`;
   let c = cache.get(key);
   if (!c) {
-    const h = type === 'truck' ? 200 : type === 'van' ? 140 : 110;
+    const h = type === 'truck' ? 200 : type === 'armored' ? 160 : type === 'van' ? 140 : 110;
     c = canvas(180, h, (ctx, W, H) => drawCar(ctx, W, H, type, color, front, night));
     cache.set(key, c);
   }

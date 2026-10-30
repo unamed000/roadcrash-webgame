@@ -157,7 +157,10 @@ function startRace(room) {
     }
     roster.push({ id: r.id, name: r.name, color: r.color, bot: !!r.bot });
   });
-  roster.push({ id: G.COP.id, name: G.COP.name, color: G.COP.color, bot: true, cop: true });
+  const cops = [{ id: G.COP.id, role: 'chase', cop: true, active: false, nextT: G.COP.firstSpawn }];
+  const patrols = Math.round((humans.length + botCount) / 2);
+  for (let i = 1; i <= patrols; i++) cops.push({ id: `cop${i}`, role: 'patrol', cop: true, active: false, nextT: G.PATROL.firstSpawn + (i - 1) * G.PATROL.stagger });
+  for (const c of cops) roster.push({ id: c.id, name: G.COP.name, color: G.COP.color, bot: true, cop: true });
   for (const h of humans) {
     h.rider = G.newRider(h.id, grid[h.id].z, grid[h.id].x);
     h.rider.name = h.name;
@@ -176,8 +179,8 @@ function startRace(room) {
     missiles: [],
     nextMissileId: 0,
     pedUntil: new Map(),
-    cop: { id: G.COP.id, cop: true, active: false },
-    copNextT: G.COP.firstSpawn,
+    cops,
+    armor: { active: false, nextT: G.ARMOR.firstSpawn },
     lastTick: Date.now(),
   };
   room.race.timer = setInterval(() => tick(room), TICK_MS);
@@ -198,12 +201,13 @@ function allRiders(room) {
 function nameOf(room, id) {
   const p = room.players.get(id);
   if (p) return p.name;
-  if (id === G.COP.id) return G.COP.name;
+  if (G.isCop(id)) return G.COP.name;
+  if (id === G.ARMOR.id) return G.ARMOR.name;
   return room.race?.bots.find((b) => b.id === id)?.name || '???';
 }
 
 function avoidTraffic(b, race, tx, target) {
-  for (const c of race.traffic.cars) {
+  for (const c of (race.liveTraffic || race.traffic).cars) {
     const dz = c.z - b.z;
     const look = c.oncoming ? G.SEG * 45 : G.SEG * 18;
     if (dz < -G.SEG || dz > look) continue;
@@ -309,11 +313,14 @@ function fireMissile(room, rider) {
 
 function missileView(room) {
   const now = Date.now();
-  return allRiders(room).map((r) => {
+  const view = allRiders(room).map((r) => {
     if (r.bot) return r;
     const age = G.clamp((now - (r.ts || now)) / 1000, 0, 0.3);
     return { ...r, z: r.z + r.speed * age, alt: G.predictAlt(r.alt, r.vy, age) };
   });
+  const a = room.race.armor;
+  if (a.active) view.push({ id: G.ARMOR.id, armor: true, z: a.z, x: a.x, speed: a.v, state: 'riding', alt: 0 });
+  return view;
 }
 
 function stepMissiles(room, dt, view) {
@@ -351,6 +358,7 @@ function stepMissiles(room, dt, view) {
 
 function explodeMissile(room, m, tg) {
   broadcast(room, { t: 'boom', id: m.id, by: m.by, tg: tg.id, z: Math.round(tg.z), x: tg.x, dmg: G.MISSILE.dmg });
+  if (tg.armor) return destroyArmor(room, m.by);
   const p = room.players.get(tg.id);
   if (p) {
     send(p.ws, { t: 'missileHit', from: m.by, fromName: nameOf(room, m.by) });
@@ -381,12 +389,12 @@ function npcSlips(room, rider) {
 }
 
 function riderOf(room, id) {
-  if (id === G.COP.id) return room.race.cop;
+  if (G.isCop(id)) return room.race.cops.find((c) => c.id === id) || null;
   return room.players.get(id)?.rider || room.race.bots.find((b) => b.id === id) || null;
 }
 
 function setRevenge(room, victimId, attackerId) {
-  if (!attackerId || attackerId === G.COP.id || victimId === G.COP.id) return;
+  if (!attackerId || G.isCop(attackerId) || G.isCop(victimId)) return;
   const victim = riderOf(room, victimId);
   const attacker = riderOf(room, attackerId);
   if (attacker && attacker.revengeOn === victimId) {
@@ -507,42 +515,184 @@ function copThink(cop, target, race) {
   return steerToward(input, cop, tx, speed);
 }
 
-function despawnCop(room, t, msg) {
-  const race = room.race;
-  race.cop.active = false;
-  race.copNextT = t + G.COP.respawnMin + Math.random() * (G.COP.respawnMax - G.COP.respawnMin);
+const raceT = (race) => (Date.now() - race.startAt) / 1000;
+
+function despawnCop(room, cop, t, msg) {
+  cop.active = false;
+  cop.nextT = cop.role === 'chase'
+    ? t + G.COP.respawnMin + Math.random() * (G.COP.respawnMax - G.COP.respawnMin)
+    : t + G.PATROL.respawnMin + Math.random() * (G.PATROL.respawnMax - G.PATROL.respawnMin);
   if (msg) broadcast(room, { t: 'feed', msg });
 }
 
-function manageCop(room, t, dt, view) {
+function pickPatrolTarget(race, view, cop, near) {
+  const taken = new Set(race.cops.filter((c) => c.active && c !== cop).map((c) => c.targetId));
+  let pool = view.filter((r) => !r.cop && !r.fin && r.state === 'riding' && r.z > race.track.startZ + G.SEG * 20);
+  if (near) pool = pool.filter((r) => Math.abs(r.z - near.z) < G.SEG * 40);
+  const free = pool.filter((r) => !taken.has(r.id));
+  const list = free.length ? free : pool;
+  return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+}
+
+function spawnCop(room, cop, target, t) {
   const race = room.race;
-  const cop = race.cop;
-  const target = raceLeader(view, cop.active ? cop.targetId : null);
-  if (!cop.active) {
-    if (t < race.copNextT || !target) return;
-    Object.assign(cop, G.newRider(G.COP.id, Math.max(race.track.startZ, target.z - G.SEG * 30), target.x > 0 ? -0.4 : 0.4), {
-      cop: true, active: true, weapon: 'baton', health: G.COP.health, maxHealth: G.COP.health, topSpeed: G.COP.topSpeed, steerMul: G.COP.steerMul, accelMul: G.COP.accelMul,
-      speed: target.speed, targetId: target.id, name: G.COP.name,
-    });
-    broadcast(room, { t: 'feed', msg: `A cop is chasing ${nameOf(room, target.id)}!` });
-    notifyCopTarget(room, target.id);
+  const behind = cop.role === 'chase' || Math.random() < 0.6;
+  const z = behind ? Math.max(race.track.startZ, target.z - G.SEG * 30) : Math.min(race.track.finishZ - G.SEG * 20, target.z + G.SEG * 25);
+  Object.assign(cop, G.newRider(cop.id, z, target.x > 0 ? -0.4 : 0.4), {
+    cop: true, active: true, weapon: 'baton', health: G.COP.health, maxHealth: G.COP.health, topSpeed: G.COP.topSpeed, steerMul: G.COP.steerMul, accelMul: G.COP.accelMul,
+    speed: behind ? target.speed : target.speed * 0.6, targetId: target.id, name: G.COP.name, chaseUntil: t + G.PATROL.chaseTime,
+  });
+  if (cop.role === 'chase' || isHuman(room, target.id)) broadcast(room, { t: 'feed', msg: `A cop is chasing ${nameOf(room, target.id)}!` });
+  notifyCopTarget(room, target.id);
+}
+
+function manageCops(room, t, dt, view, traffic) {
+  const race = room.race;
+  for (const cop of race.cops) {
+    let target;
+    if (cop.role === 'chase') {
+      target = raceLeader(view, cop.active ? cop.targetId : null);
+    } else {
+      target = cop.active ? view.find((r) => r.id === cop.targetId && !r.fin) : null;
+      if (cop.active && (!target || t > cop.chaseUntil)) {
+        target = pickPatrolTarget(race, view, cop, cop);
+        if (target) {
+          cop.chaseUntil = t + G.PATROL.chaseTime;
+          if (target.id !== cop.targetId) {
+            cop.targetId = target.id;
+            notifyCopTarget(room, target.id);
+          }
+        }
+      }
+    }
+    if (!cop.active) {
+      if (t < cop.nextT) continue;
+      if (cop.role !== 'chase') target = pickPatrolTarget(race, view, cop);
+      if (target) spawnCop(room, cop, target, t);
+      continue;
+    }
+    if (!target) {
+      despawnCop(room, cop, t);
+      continue;
+    }
+    if (cop.state === 'crashed' && cop.crashT < G.CRASH_TIME * 0.35) {
+      despawnCop(room, cop, t);
+      continue;
+    }
+    if (Math.abs(cop.z - target.z) > G.SEG * 90) {
+      despawnCop(room, cop, t, cop.role === 'chase' && cop.z < target.z ? `${nameOf(room, target.id)} lost the cop` : null);
+      continue;
+    }
+    if (target.id !== cop.targetId) {
+      cop.targetId = target.id;
+      notifyCopTarget(room, target.id);
+    }
+    const pusher = cop.lastHitBy;
+    const res = G.stepRider(cop, cop.state === 'riding' ? copThink(cop, target, race) : {}, dt, race.track, traffic);
+    npcSlips(room, cop);
+    if (res && isHuman(room, pusher)) broadcast(room, { t: 'feed', msg: crashMessage(room, 'The cop', res, pusher) });
+    G.separateRiders(cop, view);
+    const victim = G.resolveAttack(cop, [target]);
+    if (victim) hitRider(room, cop, victim.id, cop.atkSide);
+  }
+}
+
+function spawnArmor(room, t, view) {
+  const race = room.race;
+  const pool = view.filter((r) => !r.fin && r.state === 'riding' && r.z > race.track.startZ + G.SEG * 40 && r.z < race.track.finishZ - G.SEG * 60);
+  if (!pool.length) return;
+  const tg = pool[Math.floor(Math.random() * pool.length)];
+  const side = tg.x > 0 ? -1 : 1;
+  Object.assign(race.armor, {
+    active: true, targetId: tg.id, phase: 'approach', timer: 0, cycles: 0,
+    z: tg.z - G.SEG * 20, x: G.clamp(tg.x + side * G.ARMOR.passX, -0.75, 0.75), v: tg.speed + G.ARMOR.passSpeed, side,
+  });
+  if (isHuman(room, tg.id)) broadcast(room, { t: 'feed', msg: `The armored car is hunting ${nameOf(room, tg.id)}!` });
+  const p = room.players.get(tg.id);
+  if (p) send(p.ws, { t: 'armor' });
+}
+
+function endArmor(room, t, delay) {
+  const a = room.race.armor;
+  a.active = false;
+  a.nextT = t + delay;
+}
+
+function manageArmor(room, t, dt, view) {
+  const race = room.race;
+  const a = race.armor;
+  const A = G.ARMOR;
+  if (!a.active) {
+    if (t >= a.nextT) spawnArmor(room, t, view);
     return;
   }
-  if (!target) return despawnCop(room, t);
-  if (cop.state === 'crashed' && cop.crashT < G.CRASH_TIME * 0.35) return despawnCop(room, t);
-  if (cop.z < target.z - G.SEG * 90) return despawnCop(room, t, `${nameOf(room, target.id)} lost the cop`);
-  if (target.id !== cop.targetId) {
-    cop.targetId = target.id;
-    notifyCopTarget(room, target.id);
+  const tg = view.find((r) => r.id === a.targetId);
+  const respawn = A.respawnMin + Math.random() * (A.respawnMax - A.respawnMin);
+  if (!tg || tg.fin || a.z > race.track.finishZ - G.SEG * 15) return endArmor(room, t, respawn);
+  if (tg.state === 'crashed' && a.phase !== 'leave') {
+    a.phase = 'leave';
+    a.timer = A.leaveTime;
+    if (isHuman(room, tg.id)) broadcast(room, { t: 'feed', msg: `The armored car stopped ${nameOf(room, tg.id)}` });
   }
-  const pusher = cop.lastHitBy;
-  const res = G.stepRider(cop, cop.state === 'riding' ? copThink(cop, target, race) : {}, dt, race.track, race.traffic);
-  npcSlips(room, cop);
-  if (res && isHuman(room, pusher)) broadcast(room, { t: 'feed', msg: crashMessage(room, 'The cop', res, pusher) });
-  G.separateRiders(cop, view);
-  const victim = G.resolveAttack(cop, [target]);
-  if (victim) hitRider(room, cop, victim.id, cop.atkSide);
+  const dz = a.z - tg.z;
+  const holdSpeed = () => tg.speed + G.clamp(((A.lead - dz) / G.SEG) * 900, -4000, 4000);
+  const steer = (tx, rate) => (a.x += G.clamp(tx - a.x, -rate * dt, rate * dt));
+  a.timer -= dt;
+  switch (a.phase) {
+    case 'approach':
+      a.v = Math.max(a.v - G.MAX_SPEED * 0.5 * dt, tg.speed + A.passSpeed * (dz < A.lead - G.SEG * 3 ? 1 : 0.3));
+      steer(dz > G.SEG * 1.5 ? tg.x : G.clamp(tg.x + a.side * A.passX, -0.75, 0.75), 1.2);
+      if (dz >= A.lead) {
+        a.phase = 'hold';
+        a.timer = A.holdMin + Math.random() * (A.holdMax - A.holdMin);
+      }
+      break;
+    case 'hold':
+    case 'warn':
+      a.v = holdSpeed();
+      steer(tg.x, a.phase === 'warn' ? A.turn * 0.6 : A.turn);
+      if (dz < -G.SEG) a.phase = 'approach';
+      else if (a.timer <= 0 && a.phase === 'hold') {
+        a.phase = 'warn';
+        a.timer = A.warn;
+      } else if (a.timer <= 0) {
+        a.phase = 'brake';
+        a.timer = A.brakeTime;
+        a.brakeFloor = a.v * A.brakeTo;
+      }
+      break;
+    case 'brake':
+      a.v = Math.max(a.brakeFloor, a.v - A.brakeDecel * dt);
+      if (a.timer <= 0) {
+        a.cycles++;
+        a.side = tg.x > a.x ? -1 : 1;
+        a.phase = a.cycles >= A.cycles ? 'leave' : 'approach';
+        a.timer = A.leaveTime;
+        if (a.phase === 'approach') a.v = Math.max(a.v, tg.speed * 0.8);
+      }
+      break;
+    case 'leave':
+      a.v = Math.min(G.MAX_SPEED * 1.6, a.v + G.MAX_SPEED * 0.8 * dt);
+      if (a.timer <= 0 || dz > G.SEG * 120) return endArmor(room, t, respawn);
+      break;
+  }
+  a.x = G.clamp(a.x, -0.75, 0.75);
+  a.z += a.v * dt;
+  if (dz < -G.SEG * 60) return endArmor(room, t, respawn);
 }
+
+function destroyArmor(room, byId) {
+  const race = room.race;
+  endArmor(room, raceT(race), G.ARMOR.killRespawn);
+  const p = room.players.get(byId);
+  if (p) {
+    p.cash += G.ARMOR.bounty;
+    send(p.ws, { t: 'bounty', amount: G.ARMOR.bounty, what: 'armor' });
+  }
+  broadcast(room, { t: 'feed', msg: `${nameOf(room, byId)} blew up the armored car!${p ? ` +$${G.ARMOR.bounty}` : ''}` });
+}
+
+const armorState = (a) => (a.active ? { z: Math.round(a.z), x: Math.round(a.x * 1000) / 1000, v: Math.round(a.v), ph: a.phase, tm: Math.round(Math.max(0, a.timer) * 100) / 100, tg: a.targetId } : null);
 
 const isHuman = (room, id) => !!id && room.players.has(id);
 
@@ -551,7 +701,7 @@ function onKnockout(room, victimId, attackerId, victimWeapon) {
   const victimName = nameOf(room, victimId);
   const attackerName = nameOf(room, attackerId);
   let msg = `${attackerName} knocked out ${victimName}`;
-  if (victimWeapon && victimWeapon !== 'none' && attackerId !== G.COP.id) {
+  if (victimWeapon && victimWeapon !== 'none' && !G.isCop(attackerId)) {
     msg += ` and stole a ${victimWeapon}`;
     const ap = room.players.get(attackerId);
     if (ap) {
@@ -583,8 +733,8 @@ function hitRider(room, attacker, targetId, side) {
   const weapon = G.WEAPONS[attacker.weapon] ? attacker.weapon : 'none';
   if (attacker.bot) G.wearWeapon(attacker);
   const mult = revengeMult(room, attacker.id, targetId);
-  const cop = room.race.cop;
-  if (targetId === cop.id) {
+  const cop = G.isCop(targetId) && room.race.cops.find((c) => c.id === targetId);
+  if (cop) {
     if (cop.active && applyNpcHit(room, attacker, cop, weapon, side, 1) === 'ko') {
       const p = room.players.get(attacker.id);
       if (p) {
@@ -623,10 +773,13 @@ function tick(room) {
   race.slicks = race.slicks.filter((sl) => sl.until > now);
   if (t > 0) {
     G.updateTraffic(race.traffic, t);
+    if (race.armor.active) manageArmor(room, t, dt, view);
+    const traffic = G.withArmor(race.traffic, race.armor.active && G.armorCar(race.armor));
+    race.liveTraffic = traffic;
     for (const b of race.bots) {
       const input = botThink(b, room, view, t);
       const pusher = b.lastHitBy;
-      const res = G.stepRider(b, input, dt, race.track, race.traffic);
+      const res = G.stepRider(b, input, dt, race.track, traffic);
       if (res && isHuman(room, pusher)) broadcast(room, { t: 'feed', msg: crashMessage(room, b.name, res, pusher) });
       const ped = G.findPedestrian(b, race.track, t, (id) => pedAvailable(race, id));
       if (ped && claimPedestrian(room, b, ped)) G.hitPedestrian(b);
@@ -640,7 +793,8 @@ function tick(room) {
       if (target) hitRider(room, b, target.id, b.atkSide);
       if (!b.fin && b.z >= race.track.finishZ) b.fin = t;
     }
-    manageCop(room, t, dt, view);
+    if (!race.armor.active) manageArmor(room, t, dt, view);
+    manageCops(room, t, dt, view, traffic);
     stepMissiles(room, dt, missileView(room));
   }
 
@@ -653,11 +807,12 @@ function tick(room) {
     return;
   }
 
-  const live = race.cop.active ? [...riders, race.cop] : riders;
-  broadcast(room, { t: 'w', ts: now, r: live.map((r) => ({ ...G.packRider(r), ts: r.bot || r.cop ? now : r.ts || now })), ms: race.missiles.map((m) => ({ id: m.id, z: Math.round(m.z), s: Math.round(m.speed), x: Math.round(m.x * 1000) / 1000, tg: m.tg, by: m.by })) });
+  const live = [...riders, ...race.cops.filter((c) => c.active)];
+  broadcast(room, { t: 'w', ts: now, r: live.map((r) => ({ ...G.packRider(r), ts: r.bot || r.cop ? now : r.ts || now })), ar: armorState(race.armor), ms: race.missiles.map((m) => ({ id: m.id, z: Math.round(m.z), s: Math.round(m.speed), x: Math.round(m.x * 1000) / 1000, tg: m.tg, by: m.by })) });
 }
 
 function crashMessage(room, name, cause, pusherId) {
+  if (cause === 'armor') return `${name} slammed into the armored car!`;
   if (cause === 'missile') return `${nameOf(room, pusherId)}'s missile blew up ${name}!`;
   if (pusherId) return `${nameOf(room, pusherId)} slammed ${name} into ${cause === 'traffic' ? 'traffic' : 'the scenery'}!`;
   return cause === 'traffic' ? `${name} ate a windshield` : `${name} wiped out`;

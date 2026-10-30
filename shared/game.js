@@ -84,6 +84,22 @@ export const COP = {
   bounty: 250,
 };
 
+export const PATROL = { firstSpawn: 10, stagger: 4, respawnMin: 8, respawnMax: 16, chaseTime: 30 };
+export const ARMOR = {
+  id: 'armor', name: 'Armored car', firstSpawn: 25, respawnMin: 15, respawnMax: 25, killRespawn: 10,
+  lead: SEG * 5, holdMin: 1.5, holdMax: 3, warn: 2, brakeTime: 1.3, brakeDecel: MAX_SPEED * 1.6, brakeTo: 0.12,
+  cycles: 3, bounty: 500, passSpeed: SEG * 18, passX: 0.5, turn: 0.45, leaveTime: 6,
+};
+export const isCop = (id) => typeof id === 'string' && id.startsWith('cop');
+
+export function armorCar(a) {
+  if (!a) return null;
+  const v = VEHICLES.armored;
+  return { id: ARMOR.id, type: 'armored', armored: true, oncoming: false, z: a.z, x: a.x, v: a.v, half: v.w / ROAD_W / 2, h: v.h, len: v.len };
+}
+
+export const withArmor = (traffic, car) => (car ? { cars: [...traffic.cars, car] } : traffic);
+
 export const WIND = {
   len: SEG * 100,
   minGap: SEG * 0.6,
@@ -209,6 +225,7 @@ export const VEHICLES = {
   car: { w: 580, len: SEG * 1.1, h: 355 },
   van: { w: 620, len: SEG * 1.3, h: 480 },
   truck: { w: 700, len: SEG * 1.9, h: 780 },
+  armored: { w: 720, len: SEG * 1.6, h: 640 },
 };
 
 export const CAR_COLORS = ['#c0392b', '#2471a3', '#f1c40f', '#ecf0f1', '#27ae60', '#8e44ad', '#34495e', '#d35400'];
@@ -538,7 +555,7 @@ export function stepRider(r, input, dt, track, traffic) {
       const rel = r.speed - c.v;
       if (rel > MAX_SPEED * 0.18) {
         crash(r, c.oncoming ? 0.05 : 0.3);
-        return 'traffic';
+        return c.armored ? 'armor' : 'traffic';
       }
       if (dz > 0) r.speed = Math.max(0, c.v * 0.9);
       r.x += r.x > c.x ? 0.03 : -0.03;

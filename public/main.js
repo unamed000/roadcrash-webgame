@@ -137,6 +137,7 @@ function onMessage(m) {
       break;
     case 'w':
       if (game) {
+        game.armorSnap = m.ar ? { ...m.ar, ts: m.ts } : null;
         game.snaps.push(m);
         if (game.snaps.length > 40) game.snaps.shift();
       }
@@ -158,10 +159,13 @@ function onMessage(m) {
     case 'cop':
       if (game) say('COP ON YOUR TAIL!', '#5aa0ff', 2.2);
       break;
+    case 'armor':
+      if (game) say('ARMORED CAR!', '#ffb020', 1.8);
+      break;
     case 'bounty':
       if (game) {
         sfx.loot();
-        say(`COP DOWN! +$${m.amount}`, '#f8d820', 2);
+        say(`${m.what === 'armor' ? 'ARMORED CAR' : 'COP'} DOWN! +$${m.amount}`, '#f8d820', 2);
       }
       break;
     case 'pedHit':
@@ -660,6 +664,13 @@ function predictMissiles() {
   return latest.ms.map((m) => ({ ...m, z: m.z + m.s * age }));
 }
 
+function predictArmor() {
+  const a = game.armorSnap;
+  if (!a) return null;
+  const age = G.clamp((serverNow() - a.ts) / 1000, 0, MAX_PREDICT_S);
+  return { ...a, z: a.z + a.v * age, tm: Math.max(0, a.tm - age) };
+}
+
 function raceTime() {
   return (serverNow() - game.startAt) / 1000;
 }
@@ -738,7 +749,7 @@ function update(dt) {
   const pusher = me.lastHitBy;
   const wasAir = me.alt > 0;
   const wasBig = me.jumpBig;
-  const res = G.stepRider(me, input, dt, track, traffic);
+  const res = G.stepRider(me, input, dt, track, G.withArmor(traffic, G.armorCar(game.armor)));
   if (me.jumpBig && !wasBig) sfx.jump(0.7);
   if (wasAir && me.alt === 0 && me.state === 'riding') {
     sfx.land();
@@ -748,7 +759,7 @@ function update(dt) {
     sfx.crash();
     game.shake = 0.5;
     const pusherName = pusher && game.roster.get(pusher)?.name;
-    say(pusherName ? `SLAMMED BY ${pusherName.toUpperCase()}!` : res === 'traffic' ? 'CRASH!' : 'WIPEOUT!', '#e74c3c', 2);
+    say(pusherName ? `SLAMMED BY ${pusherName.toUpperCase()}!` : res === 'armor' ? 'RAMMED THE ARMORED CAR!' : res === 'traffic' ? 'CRASH!' : 'WIPEOUT!', '#e74c3c', 2);
     send({ t: 'crash', cause: res, by: pusher });
   }
   G.separateRiders(me, game.remote);
@@ -771,7 +782,7 @@ function update(dt) {
     }
   }
   if (pressed.oil && me.item && me.state === 'riding' && !me.fin) {
-    if (me.item === 'missile' && !G.missileTarget(me.z, game.remote, () => false)) {
+    if (me.item === 'missile' && !G.missileTarget(me.z, game.armor ? [...game.remote, { id: G.ARMOR.id, z: game.armor.z, state: 'riding' }] : game.remote, () => false)) {
       sfx.deny();
       say('NO ONE AHEAD', '#c8c8c8', 0.8);
     } else {
@@ -1400,6 +1411,8 @@ function render() {
   for (const p of track.pickups) if ((game.pickupUntil.get(p.id) || 0) <= sNow) add(p.z, { pickup: p });
   for (const sl of game.slicks) add(sl.z, { slick: sl });
   for (const m of game.missiles) add(m.z, { missile: m });
+  game.armorBox = null;
+  if (game.armor) add(game.armor.z, { armor: game.armor });
   game.booms = game.booms.filter((b) => nowMs - b.born < 700);
   for (const b of game.booms) add(b.z, { boom: b });
   add(me.z, { me: true });
@@ -1431,6 +1444,8 @@ function render() {
       } else if (it.slick) {
         const img = S.oilSlickSprite();
         drawSprite(img, G.OIL.half * 2 * G.ROAD_W * 1.15, scale, cx + scale * it.slick.x * G.ROAD_W * (W / 2), cy, -0.5, -0.6, pr.clip);
+      } else if (it.armor) {
+        drawArmor(it.armor, cx + scale * it.armor.x * G.ROAD_W * (W / 2), cy, scale, pr.clip, nowMs);
       } else if (it.missile) {
         drawMissile(it.missile, cx + scale * it.missile.x * G.ROAD_W * (W / 2), cy, scale, pr.clip, nowMs);
       } else if (it.boom) {
@@ -1466,6 +1481,49 @@ function render() {
     hud.fillRect(0, 0, HW, HH);
   }
   drawHud();
+}
+
+function drawArmor(a, px, py, scale, clip, nowMs) {
+  const img = S.carSprite('armored', '#232a3a', false, game.theme.night);
+  const box = drawSprite(img, S.carWorldW('armored'), scale, px, py, -0.5, -1, clip);
+  if (!box) return;
+  const k = box.dw / img.width;
+  const on = Math.floor(nowMs / 140) % 2;
+  if (box.dy + 18 * k < clip || !clip) {
+    ctx.fillStyle = on ? '#ff2020' : '#2060ff';
+    ctx.fillRect(Math.round(box.dx + (on ? 50 : 90) * k), Math.round(box.dy + 8 * k), Math.max(1, Math.round(38 * k)), Math.max(1, Math.round(10 * k)));
+  }
+  const braking = a.ph === 'brake';
+  const warnBlink = a.ph === 'warn' && a.tm < 0.6 && Math.floor(nowMs / 80) % 2;
+  if (braking || warnBlink) {
+    ctx.fillStyle = braking ? '#ff3020' : '#ff8060';
+    for (const x of [12, img.width - 34]) ctx.fillRect(Math.round(box.dx + x * k), Math.round(box.dy + 90 * k), Math.max(1, Math.round(22 * k)), Math.max(1, Math.round(14 * k)));
+    if (braking) {
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(Math.round(box.dx), Math.round(box.dy + 84 * k), Math.round(box.dw), Math.max(1, Math.round(26 * k)));
+      ctx.globalAlpha = 1;
+    }
+  }
+  game.armorBox = box;
+}
+
+function drawArmorIndicator() {
+  const a = game.armor;
+  const box = game.armorBox;
+  if (!a || !box || box.dw < 8) return;
+  const cx = (box.dx + box.dw / 2) * PX;
+  const y = Math.max(40, box.dy * PX - 14);
+  const w = G.clamp(box.dw * PX * 0.7, 60, 160);
+  if (a.ph === 'warn') {
+    const k = G.clamp(a.tm / G.ARMOR.warn, 0, 1);
+    hud.fillStyle = 'rgba(0,0,0,0.7)';
+    hud.fillRect(Math.round(cx - w / 2 - 3), y - 3, Math.round(w + 6), 12);
+    hud.fillStyle = k > 0.5 ? '#f8d820' : k > 0.25 ? '#ff9020' : '#ff3020';
+    hud.fillRect(Math.round(cx - w / 2), y, Math.round(w * k), 6);
+    if (k < 0.3 && Math.floor(performance.now() / 90) % 2) hudText('!', cx, y - 6, 22, '#ff3020', 'center');
+  } else if (a.ph === 'brake') {
+    hudText('BRAKE!', cx, y + 6, 18, '#ff3020', 'center');
+  }
 }
 
 function drawMissile(m, px, py, scale, clip, nowMs) {
@@ -1697,6 +1755,7 @@ function drawHud() {
     const icon = S.weaponSprite(me.weapon);
     hud.drawImage(icon, 262, HH - 74, icon.width * 3, icon.height * 3);
   }
+  drawArmorIndicator();
   drawMissileWarning();
   if (me.item) {
     hud.imageSmoothingEnabled = false;
@@ -1758,6 +1817,7 @@ function frame(now) {
   if (game && !game.over) {
     game.remote = predictRemote(dt);
     game.missiles = predictMissiles();
+    game.armor = predictArmor();
     missileWarning(dt);
     updateTrails();
     acc += dt;
@@ -1783,8 +1843,9 @@ function frame(now) {
       drafting: me.boostT > 0 || me.tuck,
     });
     remoteSounds();
-    const cop = game.remote.find((r) => r.cop && r.state === 'riding');
-    setSiren(cop ? G.clamp(1 - Math.abs(cop.z - me.z) / (G.SEG * 40), 0, 1) : 0);
+    let near = game.armor ? Math.abs(game.armor.z - me.z) : Infinity;
+    for (const r of game.remote) if (r.cop && r.state === 'riding') near = Math.min(near, Math.abs(r.z - me.z));
+    setSiren(G.clamp(1 - near / (G.SEG * 40), 0, 1));
     render();
   } else if (game?.over) {
     render();
