@@ -314,6 +314,21 @@ export const sfx = {
   },
   lock: (urgent) => ctx && tone({ type: 'square', freq: urgent ? 1760 : 1320, peak: 0.09, decay: 0.06 }),
   whoosh: () => ctx && noiseBurst({ type: 'bandpass', q: 3, freq: 3000, freqEnd: 500, attack: 0.08, decay: 0.4, peak: 0.5 }),
+  gun: () => {
+    if (!ctx) return;
+    noiseBurst({ type: 'bandpass', q: 1.5, freq: 2400, freqEnd: 900, peak: 0.28, decay: 0.05 });
+    tone({ type: 'square', freq: 180, freqEnd: 70, peak: 0.08, decay: 0.05 });
+  },
+  shieldUp: (vol = 1) => {
+    if (!ctx) return;
+    const t = now();
+    [523, 784, 1046].forEach((f, i) => tone({ type: 'triangle', freq: f, freqEnd: f * 1.5, peak: 0.12 * vol, decay: 0.25, start: t + i * 0.05 }));
+  },
+  jet: () => {
+    if (!ctx) return;
+    noiseBurst({ type: 'bandpass', q: 0.8, freq: 300, freqEnd: 2600, attack: 0.15, decay: 1.2, peak: 0.55 });
+    tone({ type: 'sawtooth', freq: 90, freqEnd: 260, peak: 0.12, attack: 0.1, decay: 1, start: now() });
+  },
   deny: () => ctx && tone({ type: 'square', freq: 160, freqEnd: 110, peak: 0.12, decay: 0.15 }),
   count: () => ctx && tone({ type: 'square', freq: 440, peak: 0.2, decay: 0.25 }),
   go: () => ctx && tone({ type: 'square', freq: 880, peak: 0.25, decay: 0.6 }),

@@ -16,7 +16,7 @@ const LOBBY_IDLE_MS = Number(process.env.LOBBY_IDLE_MS) || 20 * 60 * 1000;
 const RACE_IDLE_MS = Number(process.env.RACE_IDLE_MS) || 60 * 1000;
 const SWEEP_MS = Number(process.env.SWEEP_MS) || 15 * 1000;
 const HEARTBEAT_MS = 10 * 1000;
-const IDLE_ACTIONS = new Set(['config', 'start', 'toLobby', 'st', 'hit', 'pickup', 'finish', 'oil', 'use', 'ped']);
+const IDLE_ACTIONS = new Set(['config', 'start', 'toLobby', 'st', 'hit', 'pickup', 'finish', 'oil', 'use', 'smash', 'ped']);
 
 function serveStatic(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -180,7 +180,8 @@ function startRace(room) {
     nextMissileId: 0,
     pedUntil: new Map(),
     cops,
-    armor: { active: false, nextT: G.ARMOR.firstSpawn },
+    armors: Array.from({ length: Math.max(1, Math.round((humans.length + botCount) / 3)) }, (_, i) => ({ id: `armor${i}`, active: false, nextT: G.ARMOR.firstSpawn + i * G.ARMOR.stagger })),
+    bullets: [],
     lastTick: Date.now(),
   };
   room.race.timer = setInterval(() => tick(room), TICK_MS);
@@ -202,12 +203,13 @@ function nameOf(room, id) {
   const p = room.players.get(id);
   if (p) return p.name;
   if (G.isCop(id)) return G.COP.name;
-  if (id === G.ARMOR.id) return G.ARMOR.name;
+  if (G.isArmor(id)) return G.ARMOR.name;
   return room.race?.bots.find((b) => b.id === id)?.name || '???';
 }
 
 function avoidTraffic(b, race, tx, target) {
   for (const c of (race.liveTraffic || race.traffic).cars) {
+    if (c.dead || b.shieldT > 0) continue;
     const dz = c.z - b.z;
     const look = c.oncoming ? G.SEG * 45 : G.SEG * 18;
     if (dz < -G.SEG || dz > look) continue;
@@ -265,9 +267,11 @@ const pickupAvailable = (race, id) => (race.pickupUntil.get(id) || 0) <= Date.no
 function claimPickup(room, rider, pickup) {
   const race = room.race;
   if (!pickupAvailable(race, pickup.id)) return false;
-  const until = Date.now() + G.PICKUP_RESPAWN * 1000;
+  const until = Date.now() + (pickup.type === 'box' ? G.BOX_ROW.respawn : G.PICKUP_RESPAWN) * 1000;
   race.pickupUntil.set(pickup.id, until);
-  if (G.ITEMS.includes(pickup.type)) {
+  if (pickup.type === 'box') {
+    rider.item = G.randomItem();
+  } else if (G.ITEMS.includes(pickup.type)) {
     rider.item = pickup.type;
   } else {
     rider.weapon = pickup.type;
@@ -288,8 +292,95 @@ function dropOil(room, rider) {
 }
 
 function useItem(room, rider) {
-  if (rider.item === 'oil') dropOil(room, rider);
-  else if (rider.item === 'missile') fireMissile(room, rider);
+  const item = rider.item;
+  if (item === 'oil') dropOil(room, rider);
+  else if (item === 'missile') fireMissile(room, rider);
+  else if (item === 'minigun') fireBullet(room, rider);
+  else if ((item === 'shield' || item === 'jet') && rider.state === 'riding') {
+    rider.item = null;
+    if (rider.bot) {
+      if (item === 'shield') rider.shieldT = G.SHIELD.time;
+      else rider.jetT = G.JET.time;
+    }
+    broadcast(room, { t: 'used', by: rider.id, item });
+  }
+}
+
+function fireBullet(room, rider) {
+  const now = Date.now();
+  if (rider.state !== 'riding' || now < (rider.gunAt || 0)) return;
+  rider.gunAt = now + G.GUN.rate * 1000 * 0.9;
+  room.race.bullets.push({ by: rider.id, z: rider.z + G.SEG * 0.4, x: rider.x, speed: rider.speed + G.GUN.speed, dist: 0 });
+}
+
+function stepBullets(room, dt, view) {
+  const race = room.race;
+  const targets = [...view, ...race.cops.filter((c) => c.active)];
+  race.bullets = race.bullets.filter((b) => {
+    const z0 = b.z;
+    b.z += b.speed * dt;
+    b.dist += b.speed * dt;
+    for (const r of targets) {
+      if (r.id === b.by || r.state !== 'riding' || r.fin || (r.alt || 0) > 200) continue;
+      if (r.z < z0 - G.SEG * 0.3 || r.z > b.z) continue;
+      const half = r.armor ? G.VEHICLES.armored.w / G.ROAD_W / 2 : G.GUN.half;
+      if (Math.abs(r.x - b.x) > half) continue;
+      if (r.armor) {
+        r.armor.hp -= G.GUN.dmg;
+        broadcast(room, { t: 'fx', target: r.id, from: b.by, dmg: G.GUN.dmg, crit: 0, rev: 0, w: 'bullet', side: 1 });
+        if (r.armor.hp <= 0) destroyArmor(room, r.armor, b.by);
+      } else {
+        hitRider(room, { id: b.by, weapon: 'bullet' }, r.id, r.x > b.x ? 1 : -1);
+      }
+      return false;
+    }
+    return b.dist < G.GUN.range;
+  });
+}
+
+function smashCar(room, rider, carId) {
+  const car = room.race.traffic.cars[carId];
+  if (!car || car.dead) return;
+  car.deadUntil = Date.now() + 20000;
+  car.dead = true;
+  broadcast(room, { t: 'carBoom', id: carId, until: car.deadUntil, z: Math.round(car.z), x: car.x, by: rider.id });
+}
+
+function shieldRams(room, view) {
+  for (const s of view) {
+    if (!(s.shieldT > 0) || s.state !== 'riding') continue;
+    const victims = [...view, ...room.race.cops.filter((c) => c.active)];
+    for (const v of victims) {
+      if (v.id === s.id || v.state !== 'riding' || v.invuln > 0 || v.shieldT > 0 || G.isAirborne(v)) continue;
+      if (Math.abs(v.z - s.z) > G.RIDER_LEN || Math.abs(v.x - s.x) > G.RIDER_HALF_W * 2.2) continue;
+      const p = room.players.get(v.id);
+      if (p) {
+        if ((v.rammedAt || 0) > Date.now() - 1500) continue;
+        riderOf(room, v.id).rammedAt = Date.now();
+        send(p.ws, { t: 'rammed', from: s.id, fromName: nameOf(room, s.id) });
+        continue;
+      }
+      const npc = riderOf(room, v.id);
+      if (npc && G.crash(npc, 0.2)) {
+        broadcast(room, { t: 'boom', id: -1, by: s.id, tg: v.id, z: Math.round(npc.z), x: npc.x, dmg: 0 });
+        if (isHuman(room, s.id)) broadcast(room, { t: 'feed', msg: `${nameOf(room, s.id)} shield-rammed ${nameOf(room, v.id)}!` });
+      }
+    }
+  }
+}
+
+function botItems(room, b, view) {
+  const race = room.race;
+  if (!b.item || b.state !== 'riding') return;
+  if (b.item === 'shield') {
+    const threat = race.missiles.some((m) => m.tg === b.id && b.z - m.z < G.SEG * 6) || race.armors.some((a) => a.active && a.phase === 'brake' && a.z - b.z < G.SEG * 6 && a.z > b.z);
+    if (threat || Math.random() < 0.002) useItem(room, b);
+  } else if (b.item === 'jet') {
+    const clear = !race.traffic.cars.some((c) => !c.dead && c.z > b.z && c.z - b.z < G.SEG * 25 && Math.abs(c.x - b.x) < 0.3);
+    if (clear && Math.random() < 0.01) useItem(room, b);
+  } else if (b.item === 'minigun') {
+    if (view.some((o) => o.id !== b.id && o.state === 'riding' && o.z > b.z && o.z - b.z < G.SEG * 25 && Math.abs(o.x - b.x) < 0.08)) useItem(room, b);
+  }
 }
 
 function retarget(room, m, fromZ, view) {
@@ -318,8 +409,7 @@ function missileView(room) {
     const age = G.clamp((now - (r.ts || now)) / 1000, 0, 0.3);
     return { ...r, z: r.z + r.speed * age, alt: G.predictAlt(r.alt, r.vy, age) };
   });
-  const a = room.race.armor;
-  if (a.active) view.push({ id: G.ARMOR.id, armor: true, z: a.z, x: a.x, speed: a.v, state: 'riding', alt: 0 });
+  for (const a of room.race.armors) if (a.active) view.push({ id: a.id, armor: a, z: a.z, x: a.x, speed: a.v, state: 'riding', alt: 0 });
   return view;
 }
 
@@ -358,7 +448,7 @@ function stepMissiles(room, dt, view) {
 
 function explodeMissile(room, m, tg) {
   broadcast(room, { t: 'boom', id: m.id, by: m.by, tg: tg.id, z: Math.round(tg.z), x: tg.x, dmg: G.MISSILE.dmg });
-  if (tg.armor) return destroyArmor(room, m.by);
+  if (tg.armor) return destroyArmor(room, tg.armor, m.by);
   const p = room.players.get(tg.id);
   if (p) {
     send(p.ws, { t: 'missileHit', from: m.by, fromName: nameOf(room, m.by) });
@@ -509,8 +599,8 @@ function copThink(cop, target, race) {
   tx = G.clamp(tx, -0.9, 0.9);
   speed = Math.min(speed, G.safeCurveRatio(race.track, cop.z) * G.COP.topSpeed);
   const gap = Math.abs(target.x - cop.x);
-  if (Math.abs(dz) < G.SEG * 1.2 && gap > 0.04 && gap < G.WEAPONS.baton.reach && Math.random() < 0.2) {
-    G.startAttack(cop, target.x > cop.x ? 1 : -1);
+  if (Math.abs(dz) < G.SEG * 1.2 && gap > 0.04 && gap < G.WEAPONS.baton.reach && Math.random() < 0.2 && Date.now() >= (cop.strikeAt || 0)) {
+    if (G.startAttack(cop, target.x > cop.x ? 1 : -1)) cop.strikeAt = Date.now() + G.COP.strikeDelay * 1000;
   }
   return steerToward(input, cop, tx, speed);
 }
@@ -597,38 +687,37 @@ function manageCops(room, t, dt, view, traffic) {
   }
 }
 
-function spawnArmor(room, t, view) {
+function spawnArmor(room, a, view) {
   const race = room.race;
-  const pool = view.filter((r) => !r.fin && r.state === 'riding' && r.z > race.track.startZ + G.SEG * 40 && r.z < race.track.finishZ - G.SEG * 60);
+  const taken = new Set(race.armors.filter((o) => o.active && o !== a).map((o) => o.targetId));
+  const pool = view.filter((r) => !r.cop && !r.fin && r.state === 'riding' && !taken.has(r.id) && r.z > race.track.startZ + G.SEG * 40 && r.z < race.track.finishZ - G.SEG * 200);
   if (!pool.length) return;
   const tg = pool[Math.floor(Math.random() * pool.length)];
-  const side = tg.x > 0 ? -1 : 1;
-  Object.assign(race.armor, {
-    active: true, targetId: tg.id, phase: 'approach', timer: 0, cycles: 0,
-    z: tg.z - G.SEG * 20, x: G.clamp(tg.x + side * G.ARMOR.passX, -0.75, 0.75), v: tg.speed + G.ARMOR.passSpeed, side,
+  Object.assign(a, {
+    active: true, targetId: tg.id, phase: 'wait', timer: 0, cycles: 0, hp: G.ARMOR.health,
+    z: tg.z + G.ARMOR.waitAhead, x: G.clamp(tg.x, -0.6, 0.6), v: Math.max(0, tg.speed - G.ARMOR.waitClose), side: tg.x > 0 ? -1 : 1,
   });
-  if (isHuman(room, tg.id)) broadcast(room, { t: 'feed', msg: `The armored car is hunting ${nameOf(room, tg.id)}!` });
-  const p = room.players.get(tg.id);
-  if (p) send(p.ws, { t: 'armor' });
+  if (isHuman(room, tg.id)) {
+    broadcast(room, { t: 'feed', msg: `An armored car is waiting for ${nameOf(room, tg.id)}!` });
+    send(room.players.get(tg.id).ws, { t: 'armor' });
+  }
 }
 
-function endArmor(room, t, delay) {
-  const a = room.race.armor;
+function endArmor(a, t, delay) {
   a.active = false;
   a.nextT = t + delay;
 }
 
-function manageArmor(room, t, dt, view) {
+function manageArmor(room, a, t, dt, view) {
   const race = room.race;
-  const a = race.armor;
   const A = G.ARMOR;
   if (!a.active) {
-    if (t >= a.nextT) spawnArmor(room, t, view);
+    if (t >= a.nextT) spawnArmor(room, a, view);
     return;
   }
   const tg = view.find((r) => r.id === a.targetId);
   const respawn = A.respawnMin + Math.random() * (A.respawnMax - A.respawnMin);
-  if (!tg || tg.fin || a.z > race.track.finishZ - G.SEG * 15) return endArmor(room, t, respawn);
+  if (!tg || tg.fin || a.z > race.track.finishZ - G.SEG * 15) return endArmor(a, t, respawn);
   if (tg.state === 'crashed' && a.phase !== 'leave') {
     a.phase = 'leave';
     a.timer = A.leaveTime;
@@ -639,6 +728,15 @@ function manageArmor(room, t, dt, view) {
   const steer = (tx, rate) => (a.x += G.clamp(tx - a.x, -rate * dt, rate * dt));
   a.timer -= dt;
   switch (a.phase) {
+    case 'wait':
+      a.v = Math.max(0, tg.speed - A.waitClose);
+      steer(tg.x, A.turn);
+      if (dz < -G.SEG) a.phase = 'approach';
+      else if (dz <= A.lead) {
+        a.phase = 'hold';
+        a.timer = A.holdMin + Math.random() * (A.holdMax - A.holdMin);
+      }
+      break;
     case 'approach':
       a.v = Math.max(a.v - G.MAX_SPEED * 0.5 * dt, tg.speed + A.passSpeed * (dz < A.lead - G.SEG * 3 ? 1 : 0.3));
       steer(dz > G.SEG * 1.5 ? tg.x : G.clamp(tg.x + a.side * A.passX, -0.75, 0.75), 1.2);
@@ -673,17 +771,18 @@ function manageArmor(room, t, dt, view) {
       break;
     case 'leave':
       a.v = Math.min(G.MAX_SPEED * 1.6, a.v + G.MAX_SPEED * 0.8 * dt);
-      if (a.timer <= 0 || dz > G.SEG * 120) return endArmor(room, t, respawn);
+      if (a.timer <= 0 || dz > G.SEG * 120) return endArmor(a, t, respawn);
       break;
   }
   a.x = G.clamp(a.x, -0.75, 0.75);
   a.z += a.v * dt;
-  if (dz < -G.SEG * 60) return endArmor(room, t, respawn);
+  if (dz < -G.SEG * 60) return endArmor(a, t, respawn);
 }
 
-function destroyArmor(room, byId) {
-  const race = room.race;
-  endArmor(room, raceT(race), G.ARMOR.killRespawn);
+function destroyArmor(room, a, byId) {
+  if (!a.active) return;
+  endArmor(a, raceT(room.race), G.ARMOR.killRespawn);
+  broadcast(room, { t: 'boom', id: -1, by: byId, tg: a.id, z: Math.round(a.z), x: a.x, dmg: 0 });
   const p = room.players.get(byId);
   if (p) {
     p.cash += G.ARMOR.bounty;
@@ -692,7 +791,7 @@ function destroyArmor(room, byId) {
   broadcast(room, { t: 'feed', msg: `${nameOf(room, byId)} blew up the armored car!${p ? ` +$${G.ARMOR.bounty}` : ''}` });
 }
 
-const armorState = (a) => (a.active ? { z: Math.round(a.z), x: Math.round(a.x * 1000) / 1000, v: Math.round(a.v), ph: a.phase, tm: Math.round(Math.max(0, a.timer) * 100) / 100, tg: a.targetId } : null);
+const armorState = (a) => ({ id: a.id, z: Math.round(a.z), x: Math.round(a.x * 1000) / 1000, v: Math.round(a.v), ph: a.phase, tm: Math.round(Math.max(0, a.timer) * 100) / 100, tg: a.targetId, hp: a.hp });
 
 const isHuman = (room, id) => !!id && room.players.has(id);
 
@@ -773,8 +872,9 @@ function tick(room) {
   race.slicks = race.slicks.filter((sl) => sl.until > now);
   if (t > 0) {
     G.updateTraffic(race.traffic, t);
-    if (race.armor.active) manageArmor(room, t, dt, view);
-    const traffic = G.withArmor(race.traffic, race.armor.active && G.armorCar(race.armor));
+    for (const c of race.traffic.cars) c.dead = (c.deadUntil || 0) > now;
+    for (const a of race.armors) manageArmor(room, a, t, dt, view);
+    const traffic = G.withArmor(race.traffic, race.armors.filter((a) => a.active).map(G.armorCar));
     race.liveTraffic = traffic;
     for (const b of race.bots) {
       const input = botThink(b, room, view, t);
@@ -786,6 +886,11 @@ function tick(room) {
       const pickup = G.findPickup(b, race.track, (id) => pickupAvailable(race, id));
       if (pickup && G.wantsPickup(b, pickup)) claimPickup(room, b, pickup);
       npcSlips(room, b);
+      if (b.smashed != null) {
+        smashCar(room, b, b.smashed);
+        b.smashed = null;
+      }
+      botItems(room, b, view);
       if (b.item === 'missile' && Math.random() < 0.02 && view.some((o) => o.id !== b.id && !o.cop && o.z > b.z && o.z - b.z < G.SEG * 60)) fireMissile(room, b);
       if (b.item === 'oil' && Math.random() < 0.05 && view.some((o) => o.id !== b.id && b.z - o.z > G.SEG * 2 && b.z - o.z < G.SEG * 14 && Math.abs(o.x - b.x) < 0.35)) dropOil(room, b);
       G.separateRiders(b, view);
@@ -793,9 +898,11 @@ function tick(room) {
       if (target) hitRider(room, b, target.id, b.atkSide);
       if (!b.fin && b.z >= race.track.finishZ) b.fin = t;
     }
-    if (!race.armor.active) manageArmor(room, t, dt, view);
     manageCops(room, t, dt, view, traffic);
-    stepMissiles(room, dt, missileView(room));
+    const mview = missileView(room);
+    stepMissiles(room, dt, mview);
+    stepBullets(room, dt, mview);
+    shieldRams(room, view);
   }
 
   const humans = [...room.players.values()];
@@ -808,10 +915,11 @@ function tick(room) {
   }
 
   const live = [...riders, ...race.cops.filter((c) => c.active)];
-  broadcast(room, { t: 'w', ts: now, r: live.map((r) => ({ ...G.packRider(r), ts: r.bot || r.cop ? now : r.ts || now })), ar: armorState(race.armor), ms: race.missiles.map((m) => ({ id: m.id, z: Math.round(m.z), s: Math.round(m.speed), x: Math.round(m.x * 1000) / 1000, tg: m.tg, by: m.by })) });
+  broadcast(room, { t: 'w', ts: now, r: live.map((r) => ({ ...G.packRider(r), ts: r.bot || r.cop ? now : r.ts || now })), ar: race.armors.filter((a) => a.active).map(armorState), bl: race.bullets.map((b) => ({ z: Math.round(b.z), x: Math.round(b.x * 1000) / 1000, s: Math.round(b.speed) })), ms: race.missiles.map((m) => ({ id: m.id, z: Math.round(m.z), s: Math.round(m.speed), x: Math.round(m.x * 1000) / 1000, tg: m.tg, by: m.by })) });
 }
 
 function crashMessage(room, name, cause, pusherId) {
+  if (cause === 'shield') return `${nameOf(room, pusherId)} shield-rammed ${name}!`;
   if (cause === 'armor') return `${name} slammed into the armored car!`;
   if (cause === 'missile') return `${nameOf(room, pusherId)}'s missile blew up ${name}!`;
   if (pusherId) return `${nameOf(room, pusherId)} slammed ${name} into ${cause === 'traffic' ? 'traffic' : 'the scenery'}!`;
@@ -923,7 +1031,7 @@ function handle(ws, m) {
       if (room.phase !== 'race' || !me.rider) return;
       const pickup = room.race.track.pickups[m.id | 0];
       if (pickup && Math.abs(pickup.z - me.rider.z) < G.SEG * 8 && claimPickup(room, me.rider, pickup)) {
-        send(ws, G.ITEMS.includes(pickup.type) ? { t: 'item', item: pickup.type } : { t: 'loot', weapon: pickup.type, pickup: true });
+        send(ws, pickup.type === 'box' || G.ITEMS.includes(pickup.type) ? { t: 'item', item: me.rider.item, box: pickup.type === 'box' } : { t: 'loot', weapon: pickup.type, pickup: true });
       }
       break;
     }
@@ -932,8 +1040,11 @@ function handle(ws, m) {
       if (room.phase === 'race' && me.rider) {
         const had = me.rider.item;
         useItem(room, me.rider);
-        if (me.rider.item) send(ws, { t: 'item', item: had, kept: true });
+        if (had === 'missile' && me.rider.item) send(ws, { t: 'item', item: had, kept: true });
       }
+      break;
+    case 'smash':
+      if (room.phase === 'race' && me.rider && me.rider.shieldT > 0) smashCar(room, me.rider, m.id | 0);
       break;
     case 'slip': {
       if (room.phase !== 'race' || !me.rider) return;

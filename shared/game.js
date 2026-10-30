@@ -10,7 +10,7 @@ export const OFFROAD_DECEL = -MAX_SPEED / 1.5;
 export const OFFROAD_LIMIT = MAX_SPEED / 4;
 export const CENTRIFUGAL = 0.25;
 export const MAX_HEALTH = 100;
-export const CRASH_TIME = 2.6;
+export const CRASH_TIME = 0.5;
 export const INVULN_TIME = 1.8;
 export const ATTACK_TIME = 0.38;
 export const ATTACK_HIT_AT = 0.15;
@@ -32,7 +32,7 @@ export const HOP_HEIGHT = 520;
 export const JUMP_HEIGHT = 950;
 export const JUMP_HOLD = 0.15;
 export const HEALTH_REGEN_DELAY = 5;
-export const HEALTH_REGEN = 2;
+export const HEALTH_REGEN = 4;
 export const TUCK_DRAIN = MAX_STAMINA / 10 / 0.5;
 export const TUCK_BOOST = 1.2;
 export const TUCK_ACCEL = MAX_SPEED * 0.06;
@@ -47,12 +47,19 @@ export const WEAPONS = {
   crowbar: { reach: 0.42, dmg: 18, knock: 1.65, stun: 1.3, label: 'Crowbar' },
   chain: { reach: 0.5, dmg: 21, knock: 1.95, stun: 1.5, label: 'Chain' },
   baton: { reach: 0.4, dmg: 12, knock: 1.4, stun: 1.1, label: 'Baton' },
+  bullet: { reach: 0, dmg: 20, knock: 0.35, stun: 0.25, label: 'Minigun' },
 };
 export const WEAPON_TYPES = ['club', 'crowbar', 'chain'];
 export const WEAPON_DURABILITY = 5;
 export const OIL = { life: 20, len: SEG * 0.9, half: 0.16, stun: 1.6, kick: 1.1, slow: 0.7, behind: SEG * 1.2 };
 export const MISSILE = { closing: SEG * 14, cruise: SEG * 70, near: SEG * 30, life: 25, dmg: 30, dodgeAlt: 150, alt: 170, turn: 1.6, lead: SEG * 0.5 };
-export const ITEMS = ['oil', 'missile'];
+export const PICKUP_TABLE = [['club', 0.24], ['crowbar', 0.42], ['chain', 0.52], ['oil', 0.62], ['missile', 0.73], ['shield', 0.82], ['jet', 0.91], ['minigun', 1.01]];
+export const ITEMS = ['oil', 'missile', 'shield', 'jet', 'minigun'];
+export const SHIELD = { time: 3 };
+export const BOX_ROW = { every: 150, count: 5, respawn: 6 };
+export const randomItem = () => ITEMS[Math.floor(Math.random() * ITEMS.length)];
+export const JET = { time: 3, boost: 2, accel: MAX_SPEED * 1.2 };
+export const GUN = { rate: 0.22, speed: SEG * 70, range: SEG * 45, half: 0.07, dmg: 20 };
 export const REVENGE = { hits: 3, mult: 2 };
 export const PED = { span: 1.3, hitHalf: 0.09, respawn: 20, px: 11 };
 
@@ -74,7 +81,8 @@ export const COP = {
   id: 'cop',
   name: 'Cop',
   color: '#2a5bd7',
-  health: Math.round(MAX_HEALTH / 3),
+  health: Math.round(MAX_HEALTH / 6),
+  strikeDelay: 2,
   firstSpawn: 20,
   respawnMin: 15,
   respawnMax: 25,
@@ -86,19 +94,20 @@ export const COP = {
 
 export const PATROL = { firstSpawn: 10, stagger: 4, respawnMin: 8, respawnMax: 16, chaseTime: 30 };
 export const ARMOR = {
-  id: 'armor', name: 'Armored car', firstSpawn: 25, respawnMin: 15, respawnMax: 25, killRespawn: 10,
+  name: 'Armored car', firstSpawn: 25, stagger: 10, respawnMin: 15, respawnMax: 25, killRespawn: 10, health: 200, waitAhead: SEG * 150, waitClose: SEG * 25,
   lead: SEG * 5, holdMin: 1.5, holdMax: 3, warn: 2, brakeTime: 1.3, brakeDecel: MAX_SPEED * 1.6, brakeTo: 0.12,
   cycles: 3, bounty: 500, passSpeed: SEG * 18, passX: 0.5, turn: 0.45, leaveTime: 6,
 };
+export const isArmor = (id) => typeof id === 'string' && id.startsWith('armor');
 export const isCop = (id) => typeof id === 'string' && id.startsWith('cop');
 
 export function armorCar(a) {
   if (!a) return null;
   const v = VEHICLES.armored;
-  return { id: ARMOR.id, type: 'armored', armored: true, oncoming: false, z: a.z, x: a.x, v: a.v, half: v.w / ROAD_W / 2, h: v.h, len: v.len };
+  return { id: a.id, type: 'armored', armored: true, oncoming: false, z: a.z, x: a.x, v: a.v, half: v.w / ROAD_W / 2, h: v.h, len: v.len };
 }
 
-export const withArmor = (traffic, car) => (car ? { cars: [...traffic.cars, car] } : traffic);
+export const withArmor = (traffic, cars) => (cars.length ? { cars: [...traffic.cars, ...cars] } : traffic);
 
 export const WIND = {
   len: SEG * 100,
@@ -334,8 +343,12 @@ export function buildTrack(seed, themeId, lengthKey) {
       id: pickups.length,
       z: i * SEG + SEG / 2,
       x: (prng() - 0.5) * 1.4,
-      type: roll < 0.33 ? 'club' : roll < 0.58 ? 'crowbar' : roll < 0.72 ? 'chain' : roll < 0.86 ? 'oil' : 'missile',
+      type: PICKUP_TABLE.find(([, p]) => roll < p)[0],
     });
+  }
+
+  for (let i = startIndex + 110; i < finishIndex - 30; i += BOX_ROW.every) {
+    for (let k = 0; k < BOX_ROW.count; k++) pickups.push({ id: pickups.length, z: i * SEG + SEG / 2, x: -0.8 + (1.6 * k) / (BOX_ROW.count - 1), type: 'box' });
   }
 
   const qrng = makeRng((seed ^ 0xbeef77) >>> 0);
@@ -366,7 +379,7 @@ export function makeTraffic(track) {
   const cars = [];
   const minZ = SEG * 150;
   const span = track.finishZ + SEG * 40 - minZ;
-  const n = Math.floor(span / (SEG * 38));
+  const n = Math.floor(span / (SEG * 60));
   const types = ['car', 'car', 'car', 'van', 'truck'];
   for (let i = 0; i < n; i++) {
     const oncoming = rng() < 0.45;
@@ -450,7 +463,7 @@ function stepJump(r, holding, dt) {
 }
 
 export function crash(r, keepSpeed = 0.35) {
-  if (r.state !== 'riding' || r.invuln > 0) return false;
+  if (r.state !== 'riding' || r.invuln > 0 || r.shieldT > 0) return false;
   r.state = 'crashed';
   r.crashT = CRASH_TIME;
   r.speed *= keepSpeed;
@@ -489,15 +502,16 @@ export function stepRider(r, input, dt, track, traffic) {
     if (r.crashT <= 0) {
       r.state = 'riding';
       r.x = clamp(r.x, -0.75, 0.75);
-      r.speed = 0;
-      r.health = MAX_HEALTH;
+      r.health = r.maxHealth || MAX_HEALTH;
       r.invuln = INVULN_TIME;
     }
     return null;
   }
 
   const seg = findSegment(track, r.z);
-  const top = (r.topSpeed || MAX_SPEED) * (r.boostT > 0 ? WIND.boost : 1) * (r.tuck ? TUCK_BOOST : 1);
+  r.shieldT = Math.max(0, (r.shieldT || 0) - dt);
+  r.jetT = Math.max(0, (r.jetT || 0) - dt);
+  const top = (r.topSpeed || MAX_SPEED) * (r.boostT > 0 ? WIND.boost : 1) * (r.tuck ? TUCK_BOOST : 1) * (r.jetT > 0 ? JET.boost : 1);
   const ratio = r.speed / MAX_SPEED;
   const dx = dt * 2 * ratio;
   stepJump(r, !!input.jump, dt);
@@ -515,6 +529,7 @@ export function stepRider(r, input, dt, track, traffic) {
   r.kx *= Math.exp(-KNOCK_DECAY * dt);
 
   if (throttle > 0) r.speed += (ACCEL * (r.accelMul || 1) * dt * (1 - 0.55 * ratio) + (r.drafting ? WIND.accel * dt : 0) + (r.tuck ? TUCK_ACCEL * dt : 0)) * throttle;
+  if (r.jetT > 0) r.speed += JET.accel * dt;
   else if (brake > 0) r.speed += BRAKE * dt * brake;
   else r.speed += DECEL * dt;
 
@@ -535,6 +550,7 @@ export function stepRider(r, input, dt, track, traffic) {
         const def = SCENERY[sp.type];
         const half = (def.w / ROAD_W / 2) * def.hit;
         if (Math.abs(r.x - sp.offset) < half + RIDER_HALF_W) {
+          if (r.shieldT > 0) continue;
           if (r.speed > MAX_SPEED * 0.12) {
             crash(r, 0.1);
             return 'scenery';
@@ -548,11 +564,16 @@ export function stepRider(r, input, dt, track, traffic) {
 
   if (traffic) {
     for (const c of traffic.cars) {
+      if (c.dead) continue;
       const dz = c.z - r.z;
       if (Math.abs(dz) > (c.len + RIDER_LEN) / 2) continue;
       if (Math.abs(c.x - r.x) > c.half + RIDER_HALF_W) continue;
       if (alt > c.h * 0.7) continue;
       const rel = r.speed - c.v;
+      if (r.shieldT > 0) {
+        if (!c.armored) r.smashed = c.id;
+        continue;
+      }
       if (rel > MAX_SPEED * 0.18) {
         crash(r, c.oncoming ? 0.05 : 0.3);
         return c.armored ? 'armor' : 'traffic';
@@ -607,6 +628,7 @@ export function findSlick(r, slicks, alreadyHit) {
 }
 
 export function slip(r, byId) {
+  if (r.shieldT > 0) return;
   r.stunT = OIL.stun;
   r.slipT = OIL.stun;
   r.kx = (Math.random() < 0.5 ? -1 : 1) * OIL.kick;
@@ -616,7 +638,7 @@ export function slip(r, byId) {
 }
 
 export function applyHit(victim, weapon, side, attackerId, mult = 1) {
-  if (victim.state !== 'riding' || victim.invuln > 0 || isAirborne(victim)) return false;
+  if (victim.shieldT > 0 || victim.state !== 'riding' || victim.invuln > 0 || isAirborne(victim)) return false;
   const w = WEAPONS[weapon] || WEAPONS.none;
   victim.health -= hitDamage(victim, weapon, mult);
   victim.hurtT = 0.3;
@@ -633,7 +655,7 @@ export function applyHit(victim, weapon, side, attackerId, mult = 1) {
   return 'hit';
 }
 
-export const wantsPickup = (r, pickup) => (ITEMS.includes(pickup.type) ? r.item !== pickup.type : pickup.type !== r.weapon);
+export const wantsPickup = (r, pickup) => pickup.type === 'box' || (ITEMS.includes(pickup.type) ? r.item !== pickup.type : pickup.type !== r.weapon);
 
 export function missileTarget(z, riders, skip) {
   let best = null;
@@ -648,7 +670,7 @@ export function missileTarget(z, riders, skip) {
 export const dodgesMissile = (r) => (r.alt || 0) > MISSILE.dodgeAlt || r.invuln > 0;
 
 export function missileHit(r) {
-  if (r.state !== 'riding') return false;
+  if (r.state !== 'riding' || r.shieldT > 0) return false;
   r.health = Math.max(0, r.health - MISSILE.dmg);
   r.hurtT = 0.3;
   r.hurtAge = 0;
@@ -674,6 +696,7 @@ export function findPedestrian(r, track, t, isAvailable) {
 }
 
 export function hitPedestrian(r) {
+  if (r.shieldT > 0) return 0;
   const before = r.health;
   r.health = Math.max(1, Math.ceil(r.health * 0.5));
   r.stamina = 0;
@@ -733,6 +756,8 @@ export function packRider(r) {
     i: r.invuln > 0 ? 1 : 0,
     hu: r.hurtT > 0 ? 1 : 0,
     tk: r.tuck ? 1 : 0,
+    sh: r.shieldT > 0 ? Math.round(r.shieldT * 10) / 10 : 0,
+    jt: r.jetT > 0 ? 1 : 0,
     sn: r.stunT > 0 ? 1 : 0,
     sl: r.slipT > 0 ? 1 : 0,
     al: Math.round(r.alt || 0),
@@ -757,6 +782,8 @@ export function unpackRider(p, into = {}) {
   into.invuln = p.i;
   into.hurtT = p.hu ? 0.3 : 0;
   into.tuck = !!p.tk;
+  into.shieldT = p.sh || 0;
+  into.jetT = p.jt ? 0.5 : 0;
   into.stunT = p.sn ? 0.5 : 0;
   into.slipT = p.sl ? 0.5 : 0;
   into.alt = p.al || 0;

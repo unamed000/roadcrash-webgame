@@ -137,7 +137,8 @@ function onMessage(m) {
       break;
     case 'w':
       if (game) {
-        game.armorSnap = m.ar ? { ...m.ar, ts: m.ts } : null;
+        game.armorSnap = { list: m.ar || [], ts: m.ts };
+        game.bulletSnap = { list: m.bl || [], ts: m.ts };
         game.snaps.push(m);
         if (game.snaps.length > 40) game.snaps.shift();
       }
@@ -179,6 +180,7 @@ function onMessage(m) {
         game.me.item = m.item;
         if (m.kept) sfx.deny();
         else sfx.loot();
+        if (m.box) say({ oil: 'OIL', missile: 'MISSILE', shield: 'SHIELD', jet: 'JET BOOST', minigun: 'MINIGUN' }[m.item] + '!', '#f8d820', 0.9);
       }
       break;
     case 'lock':
@@ -204,6 +206,22 @@ function onMessage(m) {
       break;
     case 'missileHit':
       onMissileHit(m);
+      break;
+    case 'rammed':
+      onRammed(m);
+      break;
+    case 'carBoom':
+      if (game) {
+        const car = game.traffic.cars[m.id];
+        if (car) car.deadUntil = m.until;
+        if (m.by !== net.you) {
+          game.booms.push({ z: m.z, x: m.x, born: performance.now() });
+          sfx.explode(G.clamp(1 - Math.abs(m.z - game.me.z) / (G.SEG * 40), 0.1, 0.8));
+        }
+      }
+      break;
+    case 'used':
+      if (game && m.by !== net.you && m.item === 'shield') sfx.shieldUp(0.4);
       break;
     case 'slick':
       if (game) {
@@ -569,6 +587,10 @@ function startGame(m) {
     fx: [],
     slicks: [],
     missiles: [],
+    armors: [],
+    armorView: new Map(),
+    bullets: [],
+    gunAt: 0,
     booms: [],
     fired: new Set(),
     lockedBy: null,
@@ -637,6 +659,17 @@ function onBoom(m) {
   }
 }
 
+function onRammed(m) {
+  if (!game || game.over) return;
+  const me = game.me;
+  if (!G.crash(me, 0.2)) return;
+  game.booms.push({ z: me.z, x: me.x, born: performance.now() });
+  sfx.explode();
+  game.shake = 0.6;
+  say(`RAMMED BY ${m.fromName.toUpperCase()}!`, '#e74c3c', 1.6);
+  send({ t: 'crash', cause: 'shield', by: m.from });
+}
+
 function onMissileHit(m) {
   if (!game || game.over) return;
   const me = game.me;
@@ -665,10 +698,21 @@ function predictMissiles() {
 }
 
 function predictArmor() {
-  const a = game.armorSnap;
-  if (!a) return null;
-  const age = G.clamp((serverNow() - a.ts) / 1000, 0, MAX_PREDICT_S);
-  return { ...a, z: a.z + a.v * age, tm: Math.max(0, a.tm - age) };
+  const snap = game.armorSnap;
+  if (!snap) return [];
+  const age = G.clamp((serverNow() - snap.ts) / 1000, 0, MAX_PREDICT_S);
+  return snap.list.map((a) => {
+    const view = game.armorView.get(a.id) || {};
+    game.armorView.set(a.id, view);
+    return Object.assign(view, a, { z: a.z + a.v * age, tm: Math.max(0, a.tm - age) });
+  });
+}
+
+function predictBullets() {
+  const snap = game.bulletSnap;
+  if (!snap) return [];
+  const age = G.clamp((serverNow() - snap.ts) / 1000, 0, MAX_PREDICT_S);
+  return snap.list.map((b) => ({ ...b, z: b.z + b.s * age }));
 }
 
 function raceTime() {
@@ -749,7 +793,21 @@ function update(dt) {
   const pusher = me.lastHitBy;
   const wasAir = me.alt > 0;
   const wasBig = me.jumpBig;
-  const res = G.stepRider(me, input, dt, track, G.withArmor(traffic, G.armorCar(game.armor)));
+  const sNowDead = serverNow();
+  for (const c of traffic.cars) c.dead = (c.deadUntil || 0) > sNowDead;
+  const res = G.stepRider(me, input, dt, track, G.withArmor(traffic, game.armors.map(G.armorCar)));
+  if (me.smashed != null) {
+    send({ t: 'smash', id: me.smashed });
+    const car = traffic.cars[me.smashed];
+    if (car) {
+      car.deadUntil = sNowDead + 20000;
+      car.dead = true;
+      game.booms.push({ z: car.z, x: car.x, born: performance.now() });
+      sfx.explode(0.8);
+      game.shake = Math.max(game.shake, 0.4);
+    }
+    me.smashed = null;
+  }
   if (me.jumpBig && !wasBig) sfx.jump(0.7);
   if (wasAir && me.alt === 0 && me.state === 'riding') {
     sfx.land();
@@ -781,8 +839,23 @@ function update(dt) {
       else if (me.alt === 0 && me.stunT <= 0) noStamina();
     }
   }
-  if (pressed.oil && me.item && me.state === 'riding' && !me.fin) {
-    if (me.item === 'missile' && !G.missileTarget(me.z, game.armor ? [...game.remote, { id: G.ARMOR.id, z: game.armor.z, state: 'riding' }] : game.remote, () => false)) {
+  const canUse = me.state === 'riding' && !me.fin;
+  if (me.item === 'minigun' && keys.oil && canUse) {
+    const now = performance.now();
+    if (now >= game.gunAt) {
+      game.gunAt = now + G.GUN.rate * 1000;
+      send({ t: 'use' });
+      sfx.gun();
+      game.muzzle = 0.06;
+    }
+  } else if (pressed.oil && me.item && me.item !== 'minigun' && canUse) {
+    if (me.item === 'shield' || me.item === 'jet') {
+      if (me.item === 'shield') me.shieldT = G.SHIELD.time;
+      else me.jetT = G.JET.time;
+      sfx[me.item === 'shield' ? 'shieldUp' : 'jet']();
+      me.item = null;
+      send({ t: 'use' });
+    } else if (me.item === 'missile' && !G.missileTarget(me.z, [...game.remote, ...game.armors.map((a) => ({ id: a.id, z: a.z, state: 'riding' }))], () => false)) {
       sfx.deny();
       say('NO ONE AHEAD', '#c8c8c8', 0.8);
     } else {
@@ -867,6 +940,7 @@ const FX_COLORS = {
   chain: ['#ffffff', '#c8d2e4', '#8a94a8'],
   baton: ['#ffffff', '#5aa0ff', '#2a5bd7'],
   missile: ['#fff6c0', '#ff9020', '#e03020'],
+  bullet: ['#fff6a0', '#ffb020', '#ffffff'],
 };
 
 function spawnHitFx(id, dmg, crit, weapon, side, mult = 1) {
@@ -1188,10 +1262,44 @@ function drawRiderAt(r, sx, sy, scale, clip, isMe) {
     box = drawBiker(name, flip, r, scale, sx, sy, clip);
   }
   ctx.globalAlpha = 1;
+  if (box && r.state === 'riding') drawPowerFx(r, box);
   if (box && r.cop && r.state === 'riding') drawCopLights(box);
   if (box && !isMe && r.id === game.revengeOn) drawRevengeMark(box);
   if (box && r.state === 'riding') game.boxes.set(r.id, box);
   if (box && !isMe && (!r.bot || r.cop) && box.dw > 6) game.tags.push({ name: r.cop ? 'COP' : r.name, color: r.cop ? '#5aa0ff' : r.color, x: sx, y: box.dy - (r.cop ? box.dh * 0.12 : 0) });
+}
+
+function drawPowerFx(r, box) {
+  const now = performance.now();
+  if (r.jetT > 0) {
+    const f = Math.floor(now / 50) % 2;
+    const w = Math.max(1, Math.round(box.dw * 0.16));
+    const h = Math.max(2, Math.round(box.dh * (0.25 + f * 0.1)));
+    for (const x of [0.32, 0.68]) {
+      ctx.fillStyle = '#ff7020';
+      ctx.fillRect(Math.round(box.dx + box.dw * x - w / 2), Math.round(box.dy + box.dh * 0.92), w, h);
+      ctx.fillStyle = '#fff080';
+      ctx.fillRect(Math.round(box.dx + box.dw * x - w / 4), Math.round(box.dy + box.dh * 0.92), Math.max(1, Math.round(w / 2)), Math.round(h * 0.6));
+    }
+  }
+  if (r.shieldT > 0) {
+    const fading = r.shieldT < 0.8 && Math.floor(now / 70) % 2;
+    if (fading) return;
+    const cx = box.dx + box.dw / 2;
+    const cy = box.dy + box.dh * 0.55;
+    const rx = box.dw * 0.75;
+    const ry = box.dh * 0.68;
+    ctx.globalAlpha = 0.22 + 0.08 * Math.sin(now / 90);
+    ctx.fillStyle = '#7fd0ff';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#d8f2ff';
+    ctx.lineWidth = Math.max(1, Math.round(box.dw * 0.03));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
 }
 
 function screenAt(z, x, baseIndex, n) {
@@ -1391,7 +1499,7 @@ function render() {
     if (!b) buckets.set(i, (b = []));
     b.push(item);
   };
-  for (const c of game.traffic.cars) add(c.z, { car: c });
+  for (const c of game.traffic.cars) if (!c.dead) add(c.z, { car: c });
   for (const r of game.remote) add(r.z, { rider: r });
   for (const w of game.wrecks.values()) add(w.z, { wreck: w });
   for (const p of track.peds) {
@@ -1411,8 +1519,11 @@ function render() {
   for (const p of track.pickups) if ((game.pickupUntil.get(p.id) || 0) <= sNow) add(p.z, { pickup: p });
   for (const sl of game.slicks) add(sl.z, { slick: sl });
   for (const m of game.missiles) add(m.z, { missile: m });
-  game.armorBox = null;
-  if (game.armor) add(game.armor.z, { armor: game.armor });
+  for (const a of game.armors) {
+    a.box = null;
+    add(a.z, { armor: a });
+  }
+  for (const b of game.bullets) add(b.z, { bullet: b });
   game.booms = game.booms.filter((b) => nowMs - b.born < 700);
   for (const b of game.booms) add(b.z, { boom: b });
   add(me.z, { me: true });
@@ -1446,6 +1557,8 @@ function render() {
         drawSprite(img, G.OIL.half * 2 * G.ROAD_W * 1.15, scale, cx + scale * it.slick.x * G.ROAD_W * (W / 2), cy, -0.5, -0.6, pr.clip);
       } else if (it.armor) {
         drawArmor(it.armor, cx + scale * it.armor.x * G.ROAD_W * (W / 2), cy, scale, pr.clip, nowMs);
+      } else if (it.bullet) {
+        drawBullet(cx + scale * it.bullet.x * G.ROAD_W * (W / 2), cy, scale, pr.clip);
       } else if (it.missile) {
         drawMissile(it.missile, cx + scale * it.missile.x * G.ROAD_W * (W / 2), cy, scale, pr.clip, nowMs);
       } else if (it.boom) {
@@ -1484,11 +1597,11 @@ function render() {
 }
 
 function drawArmor(a, px, py, scale, clip, nowMs) {
-  const vx = game.armorPrevX == null ? 0 : (a.x - game.armorPrevX) / Math.max(0.001, (nowMs - game.armorPrevT) / 1000);
-  game.armorPrevX = a.x;
-  game.armorPrevT = nowMs;
-  game.armorLean = G.lerp(game.armorLean || 0, G.clamp(vx / 0.25, -1, 1), 0.15);
-  const img = S.policeCarFrame(4 + Math.round(game.armorLean * 2));
+  const vx = a.prevX == null ? 0 : (a.x - a.prevX) / Math.max(0.001, (nowMs - a.prevT) / 1000);
+  a.prevX = a.x;
+  a.prevT = nowMs;
+  a.lean = G.lerp(a.lean || 0, G.clamp(vx / 0.25, -1, 1), 0.15);
+  const img = S.policeCarFrame(4 + Math.round(a.lean * 2));
   if (!img) return;
   const box = drawSprite(img, S.carWorldW('armored') * 1.05, scale, px, py, -0.5, -1, clip);
   if (!box) return;
@@ -1513,16 +1626,38 @@ function drawArmor(a, px, py, scale, clip, nowMs) {
       ctx.globalAlpha = 1;
     }
   }
-  game.armorBox = box;
+  a.box = box;
+  game.boxes.set(a.id, box);
 }
 
-function drawArmorIndicator() {
-  const a = game.armor;
-  const box = game.armorBox;
-  if (!a || !box || box.dw < 8) return;
+function drawBullet(px, py, scale, clip) {
+  const unit = scale * (W / 2);
+  const y = py - 160 * unit;
+  if (clip && y > clip) return;
+  const w = Math.max(1, Math.round(30 * unit));
+  const h = Math.max(2, Math.round(110 * unit));
+  ctx.fillStyle = '#fff6a0';
+  ctx.fillRect(Math.round(px - w / 2), Math.round(y - h), w, h);
+  ctx.fillStyle = '#ffb020';
+  ctx.fillRect(Math.round(px - w / 2), Math.round(y - h / 3), w, Math.max(1, Math.round(h / 3)));
+}
+
+function drawArmorIndicators() {
+  for (const a of game.armors) drawArmorIndicator(a);
+}
+
+function drawArmorIndicator(a) {
+  const box = a.box;
+  if (!box || box.dw < 8) return;
   const cx = (box.dx + box.dw / 2) * PX;
   const y = Math.max(40, box.dy * PX - 14);
   const w = G.clamp(box.dw * PX * 0.7, 60, 160);
+  if (a.hp < G.ARMOR.health) {
+    hud.fillStyle = 'rgba(0,0,0,0.7)';
+    hud.fillRect(Math.round(cx - w / 2 - 2), y - 14, Math.round(w + 4), 6);
+    hud.fillStyle = '#38c838';
+    hud.fillRect(Math.round(cx - w / 2), y - 13, Math.round((w * Math.max(0, a.hp)) / G.ARMOR.health), 4);
+  }
   if (a.ph === 'warn') {
     const k = G.clamp(a.tm / G.ARMOR.warn, 0, 1);
     hud.fillStyle = 'rgba(0,0,0,0.7)';
@@ -1764,7 +1899,7 @@ function drawHud() {
     const icon = S.weaponSprite(me.weapon);
     hud.drawImage(icon, 262, HH - 74, icon.width * 3, icon.height * 3);
   }
-  drawArmorIndicator();
+  drawArmorIndicators();
   drawMissileWarning();
   if (me.item) {
     hud.imageSmoothingEnabled = false;
@@ -1779,7 +1914,7 @@ function drawHud() {
   }
   const btnItem = $('btnOil');
   btnItem.classList.toggle('hidden', !me.item);
-  const label = me.item === 'missile' ? 'FIRE' : 'OIL';
+  const label = { missile: 'FIRE', minigun: 'SHOOT', shield: 'SHIELD', jet: 'BOOST', oil: 'OIL' }[me.item] || 'ITEM';
   if (btnItem.textContent !== label) btnItem.textContent = label;
   const foe = nearestFoe();
   if (foe) {
@@ -1826,7 +1961,8 @@ function frame(now) {
   if (game && !game.over) {
     game.remote = predictRemote(dt);
     game.missiles = predictMissiles();
-    game.armor = predictArmor();
+    game.armors = predictArmor();
+    game.bullets = predictBullets();
     missileWarning(dt);
     updateTrails();
     acc += dt;
@@ -1852,7 +1988,8 @@ function frame(now) {
       drafting: me.boostT > 0 || me.tuck,
     });
     remoteSounds();
-    let near = game.armor ? Math.abs(game.armor.z - me.z) : Infinity;
+    let near = Infinity;
+    for (const a of game.armors) near = Math.min(near, Math.abs(a.z - me.z));
     for (const r of game.remote) if (r.cop && r.state === 'riding') near = Math.min(near, Math.abs(r.z - me.z));
     setSiren(G.clamp(1 - near / (G.SEG * 40), 0, 1));
     render();
