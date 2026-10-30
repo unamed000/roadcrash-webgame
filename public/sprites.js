@@ -183,6 +183,7 @@ const WEAPON_TINT = {
   club: ['#3a2210', '#8a5428'],
   crowbar: ['#4a5060', '#b8c4d8'],
   chain: ['#788088', '#e8eef4'],
+  hammer: ['#5a3412', '#9aa4b4'],
 };
 
 function tintWeapon(c, name, weapon, flip, anchor) {
@@ -244,6 +245,13 @@ export function weaponSprite(type) {
       px(1, 7, 4, 3, '#101010');
       px(2, 7, 2, 2, '#e03020');
       px(0, 5, 2, 1, '#ffb020');
+    } else if (type === 'hammer') {
+      px(1, 4, 14, 3, '#101010');
+      px(2, 5, 12, 1, '#9a5e2a');
+      px(13, 0, 8, 10, '#101010');
+      px(14, 1, 6, 8, '#8a94a8');
+      px(14, 1, 6, 2, '#dfe4ec');
+      px(19, 1, 1, 8, '#5a6272');
     } else if (type === 'shield') {
       px(6, 0, 10, 10, '#101010');
       px(7, 1, 8, 7, '#3fa9ff');

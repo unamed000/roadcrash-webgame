@@ -197,6 +197,7 @@ const SWING = {
   club: { freq: 350, freqEnd: 1500, decay: 0.2, peak: 0.5 },
   crowbar: { freq: 400, freqEnd: 1900, decay: 0.2, peak: 0.5 },
   chain: { freq: 600, freqEnd: 2200, decay: 0.24, peak: 0.45 },
+  hammer: { freq: 220, freqEnd: 1100, decay: 0.26, peak: 0.6 },
 };
 
 function swing(weapon = 'none', vol = 1) {
@@ -220,6 +221,9 @@ function impact(weapon = 'none', vol = 1) {
   } else if (weapon === 'crowbar') {
     noiseBurst({ type: 'highpass', freq: 2500, peak: 0.4 * vol, decay: 0.04, start: t });
     ring([[880, 1], [1335, 0.7], [2140, 0.5], [3120, 0.3]], 0.12 * vol, 0.45, t);
+  } else if (weapon === 'hammer') {
+    tone({ freq: 95, freqEnd: 30, peak: 0.9 * vol, decay: 0.3, start: t });
+    ring([[620, 1], [930, 0.6], [1480, 0.4]], 0.14 * vol, 0.35, t);
   } else if (weapon === 'chain') {
     noiseBurst({ type: 'highpass', freq: 3000, peak: 0.45 * vol, decay: 0.08, start: t });
     for (let i = 0; i < 6; i++) ring([[2400 + Math.random() * 2200, 1], [5200, 0.3]], 0.07 * vol, 0.09, t + i * 0.028);

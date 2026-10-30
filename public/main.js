@@ -938,6 +938,7 @@ const FX_COLORS = {
   club: ['#a86a34', '#5a3412', '#fff36b'],
   crowbar: ['#ffb040', '#ff7020', '#fff36b'],
   chain: ['#ffffff', '#c8d2e4', '#8a94a8'],
+  hammer: ['#ffffff', '#ffd040', '#8a94a8'],
   baton: ['#ffffff', '#5aa0ff', '#2a5bd7'],
   missile: ['#fff6c0', '#ff9020', '#e03020'],
   bullet: ['#fff6a0', '#ffb020', '#ffffff'],

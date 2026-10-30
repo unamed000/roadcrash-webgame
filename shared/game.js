@@ -47,19 +47,20 @@ export const WEAPONS = {
   club: { reach: 0.38, dmg: 15, knock: 1.35, stun: 1.1, label: 'Club' },
   crowbar: { reach: 0.42, dmg: 18, knock: 1.65, stun: 1.3, label: 'Crowbar' },
   chain: { reach: 0.5, dmg: 21, knock: 1.95, stun: 1.5, label: 'Chain' },
+  hammer: { reach: 0.3, dmg: 30, knock: 2.2, stun: 1.7, label: 'Hammer' },
   baton: { reach: 0.4, dmg: 12, knock: 1.4, stun: 1.1, label: 'Baton' },
   bullet: { reach: 0, dmg: 20, knock: 0.35, stun: 0.25, label: 'Minigun' },
 };
-export const WEAPON_TYPES = ['club', 'crowbar', 'chain'];
+export const WEAPON_TYPES = ['club', 'crowbar', 'chain', 'hammer'];
 export const WEAPON_DURABILITY = 5;
 export const OIL = { life: 20, len: SEG * 0.9, half: 0.16, stun: 1.6, kick: 1.1, slow: 0.7, behind: SEG * 1.2 };
 export const MISSILE = { closing: SEG * 14, cruise: SEG * 70, near: SEG * 30, life: 25, dmg: 30, dodgeAlt: 150, alt: 170, turn: 1.6, lead: SEG * 0.5 };
-export const PICKUP_TABLE = [['club', 0.24], ['crowbar', 0.42], ['chain', 0.52], ['oil', 0.62], ['missile', 0.73], ['shield', 0.82], ['jet', 0.91], ['minigun', 1.01]];
+export const PICKUP_TABLE = [['club', 0.24], ['crowbar', 0.42], ['chain', 0.52], ['hammer', 0.6], ['oil', 0.67], ['missile', 0.76], ['shield', 0.84], ['jet', 0.92], ['minigun', 1.01]];
 export const ITEMS = ['oil', 'missile', 'shield', 'jet', 'minigun'];
 export const SHIELD = { time: 3 };
-export const BOX_ROW = { every: 150, count: 5, respawn: 6 };
+export const BOX_ROW = { every: 450, count: 5, respawn: 6 };
 export const randomItem = () => ITEMS[Math.floor(Math.random() * ITEMS.length)];
-export const JET = { time: 3, boost: 2, accel: MAX_SPEED * 1.2 };
+export const JET = { time: 1.5, boost: 2, accel: MAX_SPEED * 1.2 };
 export const GUN = { rate: 0.22, speed: SEG * 70, range: SEG * 45, half: 0.07, dmg: 20 };
 export const REVENGE = { hits: 3, mult: 2 };
 export const PED = { span: 1.3, hitHalf: 0.09, respawn: 20, px: 11 };
@@ -82,7 +83,7 @@ export const COP = {
   id: 'cop',
   name: 'Cop',
   color: '#2a5bd7',
-  health: Math.round(MAX_HEALTH / 6),
+  health: Math.round(MAX_HEALTH / 3),
   strikeDelay: 2,
   firstSpawn: 20,
   respawnMin: 15,
@@ -147,6 +148,8 @@ export function findWindTrace(r, leaders) {
   }
   return best;
 }
+
+export const launchBoost = (ratio) => 1 + 2 * clamp((0.55 - ratio) / 0.1, 0, 1);
 
 export function steerFactor(ratio) {
   return ratio < 0.3 ? ratio / 0.3 : 1 - (0.55 * (ratio - 0.3)) / 0.7;
@@ -471,6 +474,7 @@ export function crash(r, keepSpeed = 0.35) {
   r.atk = 0;
   r.kx = 0;
   r.boostT = 0;
+  r.jetT = 0;
   r.drafting = false;
   r.alt = 0;
   r.vy = 0;
@@ -512,24 +516,24 @@ export function stepRider(r, input, dt, track, traffic) {
   const seg = findSegment(track, r.z);
   r.shieldT = Math.max(0, (r.shieldT || 0) - dt);
   r.jetT = Math.max(0, (r.jetT || 0) - dt);
+  const handling = r.jetT > 0 ? Math.min(r.speed / MAX_SPEED, 1) : r.speed / MAX_SPEED;
   const top = (r.topSpeed || MAX_SPEED) * (r.boostT > 0 ? WIND.boost : 1) * (r.tuck ? TUCK_BOOST : 1) * (r.jetT > 0 ? JET.boost : 1);
   const ratio = r.speed / MAX_SPEED;
-  const dx = dt * 2 * ratio;
   stepJump(r, !!input.jump, dt);
   const inAir = r.alt > 0;
   const steerIn = typeof input.steer === 'number' ? clamp(input.steer, -1, 1) : input.left ? -1 : input.right ? 1 : 0;
   const throttle = inAir ? 0 : axis(input.up);
   const brake = inAir ? 0 : axis(input.down);
   const exhausted = !(r.stamina > 0);
-  const steer = dt * STEER * steerFactor(ratio) * (r.steerMul || 1) * (r.stunT > 0 ? STUN_STEER : 1) * (inAir ? AIR_STEER : 1) * (exhausted ? EXHAUSTED_STEER : 1);
+  const steer = dt * STEER * steerFactor(handling) * (r.steerMul || 1) * (r.stunT > 0 ? STUN_STEER : 1) * (inAir ? AIR_STEER : 1) * (exhausted ? EXHAUSTED_STEER : 1);
   r.lean = Math.round(steerIn * 10) / 10;
   r.x += steer * steerIn;
-  r.speed -= TURN_DRAG * MAX_SPEED * ratio * ratio * dt * Math.abs(steerIn);
-  r.x -= dx * ratio * seg.curve * CENTRIFUGAL;
+  r.speed -= TURN_DRAG * MAX_SPEED * handling * handling * dt * Math.abs(steerIn);
+  r.x -= dt * 2 * handling * handling * seg.curve * CENTRIFUGAL;
   r.x += r.kx * dt;
   r.kx *= Math.exp(-KNOCK_DECAY * dt);
 
-  if (throttle > 0) r.speed += (ACCEL * (r.accelMul || 1) * dt * (1 - 0.55 * ratio) + (r.drafting ? WIND.accel * dt : 0) + (r.tuck ? TUCK_ACCEL * dt : 0)) * throttle;
+  if (throttle > 0) r.speed += (ACCEL * (r.accelMul || 1) * launchBoost(ratio) * dt * (1 - 0.55 * ratio) + (r.drafting ? WIND.accel * dt : 0) + (r.tuck ? TUCK_ACCEL * dt : 0)) * throttle;
   else if (brake > 0) r.speed += BRAKE * dt * brake;
   else r.speed += DECEL * dt;
   if (r.jetT > 0) r.speed += JET.accel * dt;
