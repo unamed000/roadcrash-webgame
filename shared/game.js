@@ -150,6 +150,7 @@ export function findWindTrace(r, leaders) {
   return best;
 }
 
+export const HANDLING_CAP = 1.1;
 export const launchBoost = (ratio) => 1 + 2 * clamp((0.55 - ratio) / 0.1, 0, 1);
 
 export function steerFactor(ratio) {
@@ -545,7 +546,7 @@ export function stepRider(r, input, dt, track, traffic) {
   const seg = findSegment(track, r.z);
   r.shieldT = Math.max(0, (r.shieldT || 0) - dt);
   r.jetT = Math.max(0, (r.jetT || 0) - dt);
-  const handling = r.jetT > 0 ? Math.min(r.speed / MAX_SPEED, 1) : r.speed / MAX_SPEED;
+  const handling = Math.min(r.speed / MAX_SPEED, r.jetT > 0 ? 1 : HANDLING_CAP);
   const top = (r.topSpeed || MAX_SPEED) * (r.boostT > 0 ? WIND.boost : 1) * (r.tuck ? TUCK_BOOST : 1) * (r.jetT > 0 ? JET.boost : 1);
   const ratio = r.speed / MAX_SPEED;
   stepJump(r, !!input.jump, dt);
