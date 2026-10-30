@@ -55,12 +55,13 @@ export const WEAPON_TYPES = ['club', 'crowbar', 'chain', 'hammer'];
 export const WEAPON_DURABILITY = 5;
 export const OIL = { life: 20, len: SEG * 0.9, half: 0.16, stun: 1.6, kick: 1.1, slow: 0.7, behind: SEG * 1.2 };
 export const MISSILE = { closing: SEG * 14, cruise: SEG * 70, near: SEG * 30, life: 25, dmg: 30, dodgeAlt: 150, alt: 170, turn: 1.6, lead: SEG * 0.5 };
-export const PICKUP_TABLE = [['club', 0.24], ['crowbar', 0.42], ['chain', 0.52], ['hammer', 0.6], ['oil', 0.67], ['missile', 0.76], ['shield', 0.84], ['jet', 0.92], ['minigun', 1.01]];
-export const ITEMS = ['oil', 'missile', 'shield', 'jet', 'minigun'];
+export const PICKUP_TABLE = [['club', 0.24], ['crowbar', 0.42], ['chain', 0.52], ['hammer', 0.6], ['oil', 0.67], ['missile', 0.79], ['shield', 0.9], ['minigun', 1.01]];
+export const ITEMS = ['oil', 'missile', 'shield', 'minigun'];
 export const SHIELD = { time: 3 };
 export const BOX_ROW = { every: 450, count: 5, respawn: 6 };
 export const randomItem = () => ITEMS[Math.floor(Math.random() * ITEMS.length)];
-export const JET = { time: 1.5, boost: 2, accel: MAX_SPEED * 1.2 };
+export const TILE = { segs: 3, launchHeight: JUMP_HEIGHT * 2, firstAt: 60, gapMin: 90, gapMax: 170, launchChance: 0.4, fullRoadChance: 0.25 };
+export const JET = { time: 1, boost: 2, accel: MAX_SPEED * 1.2 };
 export const GUN = { rate: 0.22, speed: SEG * 70, range: SEG * 45, half: 0.07, dmg: 20 };
 export const REVENGE = { hits: 3, mult: 2 };
 export const PED = { span: 1.3, hitHalf: 0.09, respawn: 20, px: 11 };
@@ -361,12 +362,24 @@ export function buildTrack(seed, themeId, lengthKey) {
     peds.push({ id: peds.length, z: i * SEG + SEG / 2, phase: qrng() * PED.span * 4, speed: 0.15 + qrng() * 0.15, look: Math.floor(qrng() * 1e6) });
   }
 
+  const trng = makeRng((seed ^ 0x7177e5) >>> 0);
+  const tiles = [];
+  for (let i = startIndex + TILE.firstAt; i < finishIndex - 40; i += TILE.gapMin + Math.floor(trng() * (TILE.gapMax - TILE.gapMin))) {
+    const type = trng() < TILE.launchChance ? 'launch' : 'boost';
+    const full = trng() < TILE.fullRoadChance;
+    const lane = Math.floor(trng() * LANES);
+    const tile = { id: tiles.length, type, x: full ? 0 : -1 + (2 * lane + 1) / LANES, half: full ? 1 : 1 / LANES };
+    tiles.push(tile);
+    for (let k = 0; k < TILE.segs; k++) segments[i + k].tile = tile;
+  }
+
   return {
     seed,
     theme,
     segments,
     pickups,
     peds,
+    tiles,
     startZ: startIndex * SEG,
     finishZ: finishIndex * SEG,
     length: segments.length * SEG,
@@ -466,6 +479,22 @@ function stepJump(r, holding, dt) {
   }
 }
 
+function enterTile(r, tile) {
+  if (!tile || r.lastTile === tile.id || r.alt > 0 || Math.abs(r.x - tile.x) > tile.half) return;
+  r.lastTile = tile.id;
+  r.tileFx = tile.type;
+  if (tile.type === 'boost') {
+    r.jetT = Math.max(r.jetT || 0, JET.time);
+  } else {
+    r.alt = 0.01;
+    r.vy = Math.sqrt(2 * GRAVITY * TILE.launchHeight);
+    r.jumpAge = 0;
+    r.jumpDecided = true;
+    r.jumpBig = true;
+    r.tuck = false;
+  }
+}
+
 export function crash(r, keepSpeed = 0.35) {
   if (r.state !== 'riding' || r.invuln > 0 || r.shieldT > 0) return false;
   r.state = 'crashed';
@@ -539,10 +568,11 @@ export function stepRider(r, input, dt, track, traffic) {
   if (r.jetT > 0) r.speed += JET.accel * dt;
 
   if (Math.abs(r.x) > 1.05 && r.speed > OFFROAD_LIMIT) r.speed += OFFROAD_DECEL * dt;
-  if (r.speed > top) r.speed = Math.max(top, r.speed - MAX_SPEED * 0.12 * dt);
+  if (r.speed > top) r.speed = r.jetT > 0 ? top : Math.max(top, r.speed - MAX_SPEED * (r.speed > top * 1.25 ? 0.45 : 0.12) * dt);
   r.speed = Math.max(0, r.speed);
   r.x = clamp(r.x, -3.2, 3.2);
   r.z = Math.min(r.z + r.speed * dt, track.length - SEG * 10);
+  enterTile(r, findSegment(track, r.z).tile);
 
   if (r.invuln > 0) return null;
   const alt = r.alt || 0;

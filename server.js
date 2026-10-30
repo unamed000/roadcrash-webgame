@@ -298,12 +298,9 @@ function useItem(room, rider) {
   if (item === 'oil') dropOil(room, rider);
   else if (item === 'missile') fireMissile(room, rider);
   else if (item === 'minigun') fireBullet(room, rider);
-  else if ((item === 'shield' || item === 'jet') && rider.state === 'riding') {
+  else if (item === 'shield' && rider.state === 'riding') {
     rider.item = null;
-    if (rider.bot) {
-      if (item === 'shield') rider.shieldT = G.SHIELD.time;
-      else rider.jetT = G.JET.time;
-    }
+    if (rider.bot) rider.shieldT = G.SHIELD.time;
     broadcast(room, { t: 'used', by: rider.id, item });
   }
 }
@@ -377,9 +374,6 @@ function botItems(room, b, view) {
   if (b.item === 'shield') {
     const threat = race.missiles.some((m) => m.tg === b.id && b.z - m.z < G.SEG * 6) || race.armors.some((a) => a.active && a.phase === 'brake' && a.z - b.z < G.SEG * 6 && a.z > b.z);
     if (threat || Math.random() < 0.002) useItem(room, b);
-  } else if (b.item === 'jet') {
-    const clear = !race.traffic.cars.some((c) => !c.dead && c.z > b.z && c.z - b.z < G.SEG * 25 && Math.abs(c.x - b.x) < 0.3);
-    if (clear && Math.random() < 0.01) useItem(room, b);
   } else if (b.item === 'minigun') {
     if (view.some((o) => o.id !== b.id && o.state === 'riding' && o.z > b.z && o.z - b.z < G.SEG * 25 && Math.abs(o.x - b.x) < 0.08)) useItem(room, b);
   }

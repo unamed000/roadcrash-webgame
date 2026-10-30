@@ -180,7 +180,7 @@ function onMessage(m) {
         game.me.item = m.item;
         if (m.kept) sfx.deny();
         else sfx.loot();
-        if (m.box) say({ oil: 'OIL', missile: 'MISSILE', shield: 'SHIELD', jet: 'JET BOOST', minigun: 'MINIGUN' }[m.item] + '!', '#f8d820', 0.9);
+        if (m.box) say({ oil: 'OIL', missile: 'MISSILE', shield: 'SHIELD', minigun: 'MINIGUN' }[m.item] + '!', '#f8d820', 0.9);
       }
       break;
     case 'lock':
@@ -796,6 +796,12 @@ function update(dt) {
   const sNowDead = serverNow();
   for (const c of traffic.cars) c.dead = (c.deadUntil || 0) > sNowDead;
   const res = G.stepRider(me, input, dt, track, G.withArmor(traffic, game.armors.map(G.armorCar)));
+  if (me.tileFx) {
+    if (me.tileFx === 'boost') sfx.jet();
+    else sfx.launch();
+    game.shake = Math.max(game.shake, 0.25);
+    me.tileFx = null;
+  }
   if (me.smashed != null) {
     send({ t: 'smash', id: me.smashed });
     const car = traffic.cars[me.smashed];
@@ -849,10 +855,9 @@ function update(dt) {
       game.muzzle = 0.06;
     }
   } else if (pressed.oil && me.item && me.item !== 'minigun' && canUse) {
-    if (me.item === 'shield' || me.item === 'jet') {
-      if (me.item === 'shield') me.shieldT = G.SHIELD.time;
-      else me.jetT = G.JET.time;
-      sfx[me.item === 'shield' ? 'shieldUp' : 'jet']();
+    if (me.item === 'shield') {
+      me.shieldT = G.SHIELD.time;
+      sfx.shieldUp();
       me.item = null;
       send({ t: 'use' });
     } else if (me.item === 'missile' && !G.missileTarget(me.z, [...game.remote, ...game.armors.map((a) => ({ id: a.id, z: a.z, state: 'riding' }))], () => false)) {
@@ -1151,6 +1156,7 @@ function drawSegment(pr, seg, theme) {
       quad(p1.x + a * p1.w, p1.y, p1.w / n, p2.x + a * p2.w, p2.y, p2.w / n, '#f4f4f4');
     }
   } else if (c.lane) {
+    if (seg.tile) drawTile(p1, p2, seg);
     const l1 = p1.w / 32;
     const l2 = p2.w / 32;
     for (let lane = 1; lane < G.LANES; lane++) {
@@ -1163,6 +1169,30 @@ function drawSegment(pr, seg, theme) {
     ctx.fillStyle = theme.fog;
     ctx.fillRect(0, p2.y, W, p1.y - p2.y);
     ctx.globalAlpha = 1;
+  }
+}
+
+const TILE_COLORS = {
+  boost: ['#1a8cff', '#7fe0ff', '#ffffff'],
+  launch: ['#ff8a00', '#ffd040', '#ffffff'],
+};
+
+function drawTile(p1, p2, seg) {
+  const t = seg.tile;
+  const cols = TILE_COLORS[t.type];
+  const inset = t.half === 1 ? 0.97 : 0.9;
+  const pulse = (seg.index + Math.floor(performance.now() / 90)) % 3;
+  quad(p1.x + t.x * p1.w, p1.y, t.half * inset * p1.w, p2.x + t.x * p2.w, p2.y, t.half * inset * p2.w, cols[pulse === 0 ? 1 : 0]);
+  const lanes = Math.round(t.half * G.LANES);
+  for (let k = 0; k < lanes; k++) {
+    const cx = t.x - t.half + (2 * k + 1) / G.LANES;
+    const w = 0.12;
+    if (t.type === 'boost') {
+      quad(p1.x + (cx - w) * p1.w, p1.y, w * 0.45 * p1.w, p2.x + cx * p2.w, p2.y, w * 0.45 * p2.w, cols[2]);
+      quad(p1.x + (cx + w) * p1.w, p1.y, w * 0.45 * p1.w, p2.x + cx * p2.w, p2.y, w * 0.45 * p2.w, cols[2]);
+    } else {
+      quad(p1.x + cx * p1.w, p1.y, w * p1.w, p2.x + cx * p2.w, p2.y, w * 0.6 * p2.w, cols[pulse === 1 ? 2 : 1]);
+    }
   }
 }
 
@@ -1915,7 +1945,7 @@ function drawHud() {
   }
   const btnItem = $('btnOil');
   btnItem.classList.toggle('hidden', !me.item);
-  const label = { missile: 'FIRE', minigun: 'SHOOT', shield: 'SHIELD', jet: 'BOOST', oil: 'OIL' }[me.item] || 'ITEM';
+  const label = { missile: 'FIRE', minigun: 'SHOOT', shield: 'SHIELD', oil: 'OIL' }[me.item] || 'ITEM';
   if (btnItem.textContent !== label) btnItem.textContent = label;
   const foe = nearestFoe();
   if (foe) {
