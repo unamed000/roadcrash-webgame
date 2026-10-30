@@ -10,7 +10,7 @@ npm start          # http://localhost:3000  (set PORT=xxxx to change)
 ```
 
 1. Open the page, enter a name, click **Host a race**.
-2. Copy the room link from the lobby and send it to friends (max 12 riders per room).
+2. Copy the room link from the lobby and send it to friends (max 12 riders per room). The link keeps working: if the room was closed, the first person to open it recreates it with the same code and becomes the host.
 3. Pick the track, length and number of AI riders, then hit **Start race**.
 
 ### Letting friends join

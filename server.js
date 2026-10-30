@@ -44,6 +44,8 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 const rooms = new Map();
 let nextId = 1;
 
+const ROOM_CODE_RE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/;
+
 function roomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code;
@@ -951,24 +953,17 @@ function handle(ws, m) {
     return;
   }
   if (m.t === 'host') {
-    if (ws.roomId) leave(ws);
-    const room = {
-      id: roomCode(),
-      hostId: ws.id,
-      players: new Map(),
-      phase: 'lobby',
-      config: { theme: 'coast', length: 'medium', bots: 6 },
-      race: null,
-    };
-    room.lastActive = Date.now();
-    rooms.set(room.id, room);
-    console.log(`room ${room.id} opened; ${rooms.size} open`);
-    addPlayer(room, ws, m.name);
+    openRoom(ws, roomCode(), m.name);
     return;
   }
   if (m.t === 'join') {
-    const room = rooms.get(String(m.roomId || '').toUpperCase());
-    if (!room) return send(ws, { t: 'error', msg: 'Room not found. Ask the host for a fresh link.' });
+    const code = String(m.roomId || '').toUpperCase();
+    const room = rooms.get(code);
+    if (!room) {
+      if (!ROOM_CODE_RE.test(code)) return send(ws, { t: 'error', msg: 'Room not found. Ask the host for a fresh link.' });
+      openRoom(ws, code, m.name);
+      return;
+    }
     if (room.players.size >= G.MAX_PLAYERS) return send(ws, { t: 'error', msg: `Room is full (${G.MAX_PLAYERS} riders max).` });
     if (room.phase === 'race') return send(ws, { t: 'error', msg: 'A race is in progress. Try again when it finishes.' });
     if (ws.roomId) leave(ws);
@@ -982,7 +977,26 @@ function handle(ws, m) {
   const me = room.players.get(ws.id);
   const isHost = room.hostId === ws.id;
   if (IDLE_ACTIONS.has(m.t)) room.lastActive = Date.now();
+  handleRoom(ws, m, room, me, isHost);
+}
 
+function openRoom(ws, id, name) {
+  if (ws.roomId) leave(ws);
+  const room = {
+    id,
+    hostId: ws.id,
+    players: new Map(),
+    phase: 'lobby',
+    config: { theme: 'coast', length: 'medium', bots: 6 },
+    race: null,
+    lastActive: Date.now(),
+  };
+  rooms.set(room.id, room);
+  console.log(`room ${room.id} opened; ${rooms.size} open`);
+  addPlayer(room, ws, name);
+}
+
+function handleRoom(ws, m, room, me, isHost) {
   switch (m.t) {
     case 'config':
       if (!isHost || room.phase === 'race') return;
