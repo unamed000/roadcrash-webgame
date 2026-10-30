@@ -1484,23 +1484,32 @@ function render() {
 }
 
 function drawArmor(a, px, py, scale, clip, nowMs) {
-  const img = S.carSprite('armored', '#232a3a', false, game.theme.night);
-  const box = drawSprite(img, S.carWorldW('armored'), scale, px, py, -0.5, -1, clip);
+  const vx = game.armorPrevX == null ? 0 : (a.x - game.armorPrevX) / Math.max(0.001, (nowMs - game.armorPrevT) / 1000);
+  game.armorPrevX = a.x;
+  game.armorPrevT = nowMs;
+  game.armorLean = G.lerp(game.armorLean || 0, G.clamp(vx / 0.25, -1, 1), 0.15);
+  const img = S.policeCarFrame(4 + Math.round(game.armorLean * 2));
+  if (!img) return;
+  const box = drawSprite(img, S.carWorldW('armored') * 1.05, scale, px, py, -0.5, -1, clip);
   if (!box) return;
   const k = box.dw / img.width;
-  const on = Math.floor(nowMs / 140) % 2;
-  if (box.dy + 18 * k < clip || !clip) {
-    ctx.fillStyle = on ? '#ff2020' : '#2060ff';
-    ctx.fillRect(Math.round(box.dx + (on ? 50 : 90) * k), Math.round(box.dy + 8 * k), Math.max(1, Math.round(38 * k)), Math.max(1, Math.round(10 * k)));
-  }
+  const at = (x, y, w, h, col) => {
+    const yy = box.dy + y * k;
+    if (clip && yy > clip) return;
+    ctx.fillStyle = col;
+    ctx.fillRect(Math.round(box.dx + x * k), Math.round(yy), Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+  };
+  if (Math.floor(nowMs / 140) % 2) at(12, 1, 7, 3, '#a8d8ff');
+  else at(21, 1, 7, 3, '#ffb0b0');
   const braking = a.ph === 'brake';
   const warnBlink = a.ph === 'warn' && a.tm < 0.6 && Math.floor(nowMs / 80) % 2;
   if (braking || warnBlink) {
-    ctx.fillStyle = braking ? '#ff3020' : '#ff8060';
-    for (const x of [12, img.width - 34]) ctx.fillRect(Math.round(box.dx + x * k), Math.round(box.dy + 90 * k), Math.max(1, Math.round(22 * k)), Math.max(1, Math.round(14 * k)));
+    const col = braking ? '#ff4030' : '#ff9070';
+    at(5, 15, 7, 3, col);
+    at(29, 15, 7, 3, col);
     if (braking) {
-      ctx.globalAlpha = 0.35;
-      ctx.fillRect(Math.round(box.dx), Math.round(box.dy + 84 * k), Math.round(box.dw), Math.max(1, Math.round(26 * k)));
+      ctx.globalAlpha = 0.25;
+      at(2, 14, 36, 5, '#ff2010');
       ctx.globalAlpha = 1;
     }
   }

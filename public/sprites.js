@@ -88,6 +88,29 @@ export const bikerReady = new Promise((resolve) => {
   img.src = 'assets/biker.png';
 });
 
+const POLICE_CX = [58, 100, 140, 180, 220, 260, 300, 340, 382];
+let policeSheet = null;
+export const policeReady = new Promise((resolve) => {
+  const img = new Image();
+  img.onload = () => {
+    policeSheet = img;
+    resolve();
+  };
+  img.onerror = () => resolve();
+  img.src = 'assets/police-car.png';
+});
+
+export function policeCarFrame(i) {
+  if (!policeSheet) return null;
+  const key = `police|${i}`;
+  let c = cache.get(key);
+  if (c) return c;
+  c = canvas(40, 26, (ctx) => ctx.drawImage(policeSheet, POLICE_CX[i] - 20, 173, 40, 26, 0, 0, 40, 26));
+  c.pixel = true;
+  cache.set(key, c);
+  return c;
+}
+
 function rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
