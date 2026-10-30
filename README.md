@@ -1,6 +1,6 @@
 # Road Crash Multiplayer
 
-A Road Rash–style motorcycle combat racer for the browser. One person hosts, shares the link, and up to 4 riders race (plus up to 8 AI riders) while punching, clubbing and chaining each other off their bikes.
+A Road Rash–style motorcycle combat racer for the browser. One person hosts, shares the link, and up to 12 riders race (plus up to 8 AI riders) while punching, clubbing and chaining each other off their bikes.
 
 ## Run it
 
@@ -10,7 +10,7 @@ npm start          # http://localhost:3000  (set PORT=xxxx to change)
 ```
 
 1. Open the page, enter a name, click **Host a race**.
-2. Copy the room link from the lobby and send it to friends (max 4 riders per room).
+2. Copy the room link from the lobby and send it to friends (max 12 riders per room).
 3. Pick the track, length and number of AI riders, then hit **Start race**.
 
 ### Letting friends join
@@ -35,7 +35,7 @@ Ctrl also jumps, but **Ctrl+W closes the browser tab** (the game asks you to con
 | Space | Attack nearest rider |
 | Hold any attack key | Tuck behind the windscreen (+20% top speed, drains stamina) |
 | Shift / Ctrl | Jump: tap for a hop, hold for a big jump |
-| C / L | Pour your oil can behind you |
+| C / L | Use your item: pour oil behind you, or fire a missile |
 | M | Mute everything |
 | N | Music on/off |
 
@@ -67,6 +67,7 @@ Tracks play in order during races (starting at a random one) and loop. An empty 
 
 - **Durability:** a picked-up or stolen weapon breaks after 5 hits that land, and you're back to fists. The cop's baton never breaks.
 - **Oil slick:** oil cans are road pickups, and you can carry one alongside your weapon. Press C (or OIL on mobile) to pour a slick behind you. It lasts 20 s. Anyone else who rides over it spins out: a strong wobble, a sideways shove, 30% speed lost, and weak steering for ~1.6 s. If the spin throws them into traffic, you get the credit. You can't slip on your own oil, and jumping clears it. AI riders use oil too.
+- **Missile:** a road pickup that shares the item slot with oil. Picking up a new item replaces the old one. Press C (or FIRE on mobile) to launch it at the next rider ahead of you. The target gets a lock-on warning with a beeping countdown bar. The only way to dodge is to jump at the right moment (JUMP! flashes when it's close), and then the missile flies on to the next rider ahead. A hit blows the rider off their bike. AI riders fire and dodge missiles too.
 - **Revenge:** whoever knocks you out becomes your revenge target, marked by a red crosshair only you can see. Your next 3 hits on them do double damage (**x2!**, or **x6!** if they're exhausted). AI riders hold grudges too and go after whoever knocked them out.
 - **Pedestrians:** people cross the road. Hitting one doesn't crash you, but it drains all your stamina (you're exhausted) and costs half your current health. They go flying and walk back in 20 s later. You can jump over them.
 - **Knockback:** every hit shoves the victim sideways and cuts their steering for about 1–1.5 s (longer with heavier weapons). Use it to push riders into traffic or roadside objects. The kill feed credits you ("X slammed Y into traffic!").

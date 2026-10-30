@@ -209,6 +209,18 @@ export function weaponSprite(type) {
       px(19, 4, 1, 2, '#c8d2e4');
       px(2, 5, 5, 3, '#101010');
       px(3, 6, 3, 1, '#c03020');
+    } else if (type === 'missile') {
+      px(2, 3, 16, 5, '#101010');
+      px(3, 4, 13, 3, '#c8ccd4');
+      px(3, 4, 13, 1, '#eef0f4');
+      px(16, 4, 4, 3, '#101010');
+      px(16, 4, 3, 3, '#e03020');
+      px(19, 5, 2, 1, '#101010');
+      px(1, 1, 4, 3, '#101010');
+      px(2, 2, 2, 1, '#e03020');
+      px(1, 7, 4, 3, '#101010');
+      px(2, 7, 2, 2, '#e03020');
+      px(0, 5, 2, 1, '#ffb020');
     } else if (type === 'oil') {
       px(6, 0, 10, 10, '#101010');
       px(7, 1, 8, 8, '#2a2a30');
@@ -270,6 +282,32 @@ export function pedestrianSprite(look, frame) {
     px(swing ? 7 : 6, 17, 3, 7, pants);
     px(swing ? 1 : 3, 24, 4, 2, '#111');
     px(swing ? 7 : 6, 24, 4, 2, '#111');
+  });
+  c.pixel = true;
+  cache.set(key, c);
+  return c;
+}
+
+export function missileSprite(frame) {
+  const key = `missile|${frame}`;
+  let c = cache.get(key);
+  if (c) return c;
+  c = canvas(12, 14, (ctx) => {
+    const px = (x, y, w, h, col) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(x, y, w, h);
+    };
+    px(0, 4, 12, 2, '#101010');
+    px(1, 4, 10, 1, '#e03020');
+    px(5, 0, 2, 10, '#101010');
+    px(5, 1, 1, 8, '#e03020');
+    px(3, 2, 6, 6, '#101010');
+    px(4, 3, 4, 4, '#a8acb4');
+    px(4, 3, 2, 1, '#eef0f4');
+    px(5, 4, 2, 2, '#ffe070');
+    const f = frame % 2;
+    px(4, 8, 4, 3 + f, '#ff8020');
+    px(5, 9, 2, 3 + f * 2, '#fff080');
   });
   c.pixel = true;
   cache.set(key, c);

@@ -16,7 +16,7 @@ const LOBBY_IDLE_MS = Number(process.env.LOBBY_IDLE_MS) || 20 * 60 * 1000;
 const RACE_IDLE_MS = Number(process.env.RACE_IDLE_MS) || 60 * 1000;
 const SWEEP_MS = Number(process.env.SWEEP_MS) || 15 * 1000;
 const HEARTBEAT_MS = 10 * 1000;
-const IDLE_ACTIONS = new Set(['config', 'start', 'toLobby', 'st', 'hit', 'pickup', 'finish', 'oil', 'ped']);
+const IDLE_ACTIONS = new Set(['config', 'start', 'toLobby', 'st', 'hit', 'pickup', 'finish', 'oil', 'use', 'ped']);
 
 function serveStatic(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -173,6 +173,8 @@ function startRace(room) {
     pickupUntil: new Map(),
     slicks: [],
     nextSlickId: 0,
+    missiles: [],
+    nextMissileId: 0,
     pedUntil: new Map(),
     cop: { id: G.COP.id, cop: true, active: false },
     copNextT: G.COP.firstSpawn,
@@ -261,8 +263,8 @@ function claimPickup(room, rider, pickup) {
   if (!pickupAvailable(race, pickup.id)) return false;
   const until = Date.now() + G.PICKUP_RESPAWN * 1000;
   race.pickupUntil.set(pickup.id, until);
-  if (pickup.type === 'oil') {
-    rider.item = 'oil';
+  if (G.ITEMS.includes(pickup.type)) {
+    rider.item = pickup.type;
   } else {
     rider.weapon = pickup.type;
     rider.weaponHits = 0;
@@ -271,7 +273,6 @@ function claimPickup(room, rider, pickup) {
   return true;
 }
 
-const wantsPickup = (rider, pickup) => (pickup.type === 'oil' ? !rider.item : pickup.type !== rider.weapon);
 
 function dropOil(room, rider) {
   if (rider.item !== 'oil' || rider.state !== 'riding') return;
@@ -280,6 +281,91 @@ function dropOil(room, rider) {
   const slick = { id: race.nextSlickId++, z: rider.z - G.OIL.behind, x: rider.x, until: Date.now() + G.OIL.life * 1000, by: rider.id, hit: new Set() };
   race.slicks.push(slick);
   broadcast(room, { t: 'slick', id: slick.id, z: Math.round(slick.z), x: slick.x, until: slick.until, by: slick.by });
+}
+
+function useItem(room, rider) {
+  if (rider.item === 'oil') dropOil(room, rider);
+  else if (rider.item === 'missile') fireMissile(room, rider);
+}
+
+function retarget(room, m, fromZ, view) {
+  const tg = G.missileTarget(fromZ, view, (id) => id === m.by || m.dodged.has(id));
+  m.tg = tg ? tg.id : null;
+  m.botDodge = Math.random() < 0.55;
+  if (tg) broadcast(room, { t: 'lock', id: m.id, by: m.by, tg: m.tg });
+  return tg;
+}
+
+function fireMissile(room, rider) {
+  const race = room.race;
+  if (rider.item !== 'missile' || rider.state !== 'riding') return false;
+  const m = { id: race.nextMissileId++, by: rider.id, z: rider.z + G.MISSILE.lead, x: rider.x, speed: rider.speed, born: Date.now(), dodged: new Set(), tg: null };
+  if (!retarget(room, m, rider.z, missileView(room))) return false;
+  rider.item = null;
+  race.missiles.push(m);
+  if (isHuman(room, rider.id) || isHuman(room, m.tg)) broadcast(room, { t: 'feed', msg: `${nameOf(room, rider.id)} fired a missile at ${nameOf(room, m.tg)}` });
+  return true;
+}
+
+function missileView(room) {
+  const now = Date.now();
+  return allRiders(room).map((r) => {
+    if (r.bot) return r;
+    const age = G.clamp((now - (r.ts || now)) / 1000, 0, 0.3);
+    return { ...r, z: r.z + r.speed * age, alt: G.predictAlt(r.alt, r.vy, age) };
+  });
+}
+
+function stepMissiles(room, dt, view) {
+  const race = room.race;
+  const now = Date.now();
+  race.missiles = race.missiles.filter((m) => {
+    if (now - m.born > G.MISSILE.life * 1000) return false;
+    let tg = m.tg && view.find((r) => r.id === m.tg);
+    if (!tg || tg.state !== 'riding' || tg.fin) tg = retarget(room, m, m.z, view);
+    if (tg) m.speed = tg.speed + G.MISSILE.closing;
+    m.z += m.speed * dt;
+    if (!tg) {
+      m.lostAt ||= now;
+      return now - m.lostAt < 1500;
+    }
+    m.lostAt = 0;
+    m.x += G.clamp(tg.x - m.x, -G.MISSILE.turn * dt, G.MISSILE.turn * dt);
+    const bot = race.bots.find((b) => b.id === tg.id);
+    if (bot && m.botDodge && !bot.alt) {
+      const eta = (bot.z - m.z) / G.MISSILE.closing;
+      if (eta > 0.08 && eta < 0.3) G.startJump(bot);
+    }
+    if (m.z < tg.z) return true;
+    if (G.dodgesMissile(tg)) {
+      m.dodged.add(tg.id);
+      broadcast(room, { t: 'dodge', id: m.id, by: tg.id });
+      if (isHuman(room, tg.id)) broadcast(room, { t: 'feed', msg: `${nameOf(room, tg.id)} dodged ${nameOf(room, m.by)}'s missile!` });
+      retarget(room, m, tg.z, view);
+      return true;
+    }
+    explodeMissile(room, m, tg);
+    return false;
+  });
+}
+
+function explodeMissile(room, m, tg) {
+  broadcast(room, { t: 'boom', id: m.id, by: m.by, tg: tg.id, z: Math.round(tg.z), x: tg.x, dmg: G.MISSILE.dmg });
+  const p = room.players.get(tg.id);
+  if (p) {
+    send(p.ws, { t: 'missileHit', from: m.by, fromName: nameOf(room, m.by) });
+    return;
+  }
+  const bot = room.race.bots.find((b) => b.id === tg.id);
+  if (!bot) return;
+  const weapon = bot.weapon;
+  const res = G.missileHit(bot);
+  if (res === 'ko') {
+    bot.weapon = 'none';
+    onKnockout(room, bot.id, m.by, weapon);
+  } else if (res && isHuman(room, m.by)) {
+    broadcast(room, { t: 'feed', msg: `${nameOf(room, m.by)} blew up ${bot.name}!` });
+  }
 }
 
 function markSlip(room, slick, rider) {
@@ -545,8 +631,9 @@ function tick(room) {
       const ped = G.findPedestrian(b, race.track, t, (id) => pedAvailable(race, id));
       if (ped && claimPedestrian(room, b, ped)) G.hitPedestrian(b);
       const pickup = G.findPickup(b, race.track, (id) => pickupAvailable(race, id));
-      if (pickup && wantsPickup(b, pickup)) claimPickup(room, b, pickup);
+      if (pickup && G.wantsPickup(b, pickup)) claimPickup(room, b, pickup);
       npcSlips(room, b);
+      if (b.item === 'missile' && Math.random() < 0.02 && view.some((o) => o.id !== b.id && !o.cop && o.z > b.z && o.z - b.z < G.SEG * 60)) fireMissile(room, b);
       if (b.item === 'oil' && Math.random() < 0.05 && view.some((o) => o.id !== b.id && b.z - o.z > G.SEG * 2 && b.z - o.z < G.SEG * 14 && Math.abs(o.x - b.x) < 0.35)) dropOil(room, b);
       G.separateRiders(b, view);
       const target = G.resolveAttack(b, view);
@@ -554,6 +641,7 @@ function tick(room) {
       if (!b.fin && b.z >= race.track.finishZ) b.fin = t;
     }
     manageCop(room, t, dt, view);
+    stepMissiles(room, dt, missileView(room));
   }
 
   const humans = [...room.players.values()];
@@ -566,10 +654,11 @@ function tick(room) {
   }
 
   const live = race.cop.active ? [...riders, race.cop] : riders;
-  broadcast(room, { t: 'w', ts: now, r: live.map((r) => ({ ...G.packRider(r), ts: r.bot || r.cop ? now : r.ts || now })) });
+  broadcast(room, { t: 'w', ts: now, r: live.map((r) => ({ ...G.packRider(r), ts: r.bot || r.cop ? now : r.ts || now })), ms: race.missiles.map((m) => ({ id: m.id, z: Math.round(m.z), s: Math.round(m.speed), x: Math.round(m.x * 1000) / 1000, tg: m.tg, by: m.by })) });
 }
 
 function crashMessage(room, name, cause, pusherId) {
+  if (cause === 'missile') return `${nameOf(room, pusherId)}'s missile blew up ${name}!`;
   if (pusherId) return `${nameOf(room, pusherId)} slammed ${name} into ${cause === 'traffic' ? 'traffic' : 'the scenery'}!`;
   return cause === 'traffic' ? `${name} ate a windshield` : `${name} wiped out`;
 }
@@ -617,7 +706,7 @@ function handle(ws, m) {
   if (m.t === 'join') {
     const room = rooms.get(String(m.roomId || '').toUpperCase());
     if (!room) return send(ws, { t: 'error', msg: 'Room not found. Ask the host for a fresh link.' });
-    if (room.players.size >= G.MAX_PLAYERS) return send(ws, { t: 'error', msg: 'Room is full (4 riders max).' });
+    if (room.players.size >= G.MAX_PLAYERS) return send(ws, { t: 'error', msg: `Room is full (${G.MAX_PLAYERS} riders max).` });
     if (room.phase === 'race') return send(ws, { t: 'error', msg: 'A race is in progress. Try again when it finishes.' });
     if (ws.roomId) leave(ws);
     room.lastActive = Date.now();
@@ -679,12 +768,17 @@ function handle(ws, m) {
       if (room.phase !== 'race' || !me.rider) return;
       const pickup = room.race.track.pickups[m.id | 0];
       if (pickup && Math.abs(pickup.z - me.rider.z) < G.SEG * 8 && claimPickup(room, me.rider, pickup)) {
-        send(ws, pickup.type === 'oil' ? { t: 'item', item: 'oil' } : { t: 'loot', weapon: pickup.type, pickup: true });
+        send(ws, G.ITEMS.includes(pickup.type) ? { t: 'item', item: pickup.type } : { t: 'loot', weapon: pickup.type, pickup: true });
       }
       break;
     }
     case 'oil':
-      if (room.phase === 'race' && me.rider) dropOil(room, me.rider);
+    case 'use':
+      if (room.phase === 'race' && me.rider) {
+        const had = me.rider.item;
+        useItem(room, me.rider);
+        if (me.rider.item) send(ws, { t: 'item', item: had, kept: true });
+      }
       break;
     case 'slip': {
       if (room.phase !== 'race' || !me.rider) return;

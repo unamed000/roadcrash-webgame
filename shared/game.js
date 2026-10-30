@@ -17,7 +17,7 @@ export const ATTACK_HIT_AT = 0.15;
 export const ATTACK_COOLDOWN = 0.55;
 export const RIDER_HALF_W = 0.06;
 export const RIDER_LEN = SEG * 0.6;
-export const MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 12;
 export const MAX_BOTS = 8;
 export const COUNTDOWN = 4;
 export const MAX_STAMINA = 100;
@@ -51,6 +51,8 @@ export const WEAPONS = {
 export const WEAPON_TYPES = ['club', 'crowbar', 'chain'];
 export const WEAPON_DURABILITY = 5;
 export const OIL = { life: 20, len: SEG * 0.9, half: 0.16, stun: 1.6, kick: 1.1, slow: 0.7, behind: SEG * 1.2 };
+export const MISSILE = { closing: SEG * 14, life: 12, dmg: 30, dodgeAlt: 150, alt: 170, turn: 1.6, lead: SEG * 0.5, range: SEG * 80 };
+export const ITEMS = ['oil', 'missile'];
 export const REVENGE = { hits: 3, mult: 2 };
 export const PED = { span: 1.3, hitHalf: 0.09, respawn: 20, px: 11 };
 
@@ -210,7 +212,7 @@ export const VEHICLES = {
 };
 
 export const CAR_COLORS = ['#c0392b', '#2471a3', '#f1c40f', '#ecf0f1', '#27ae60', '#8e44ad', '#34495e', '#d35400'];
-export const RIDER_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f'];
+export const RIDER_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#ff7ab8', '#00e0ff', '#ff9f1a', '#b6ff3a', '#c070ff', '#ffffff', '#ff4040', '#40ffa0'];
 export const BOT_COLORS = ['#9b59b6', '#e67e22', '#1abc9c', '#ecf0f1', '#7f8c8d', '#8d6e63', '#34495e', '#ff79c6'];
 export const BOT_NAMES = ['Viper', 'Natasha', 'Slater', 'Axle', 'Rocco', 'Biff', 'Helldog', 'Ratchet', 'Luigi', 'Sergio', 'Nikki', 'Spike'];
 export const PRIZES = [1500, 1000, 750, 500, 350, 250, 150, 100, 50, 50, 25, 25];
@@ -315,7 +317,7 @@ export function buildTrack(seed, themeId, lengthKey) {
       id: pickups.length,
       z: i * SEG + SEG / 2,
       x: (prng() - 0.5) * 1.4,
-      type: roll < 0.37 ? 'club' : roll < 0.65 ? 'crowbar' : roll < 0.8 ? 'chain' : 'oil',
+      type: roll < 0.33 ? 'club' : roll < 0.58 ? 'crowbar' : roll < 0.72 ? 'chain' : roll < 0.86 ? 'oil' : 'missile',
     });
   }
 
@@ -612,6 +614,30 @@ export function applyHit(victim, weapon, side, attackerId, mult = 1) {
     return 'ko';
   }
   return 'hit';
+}
+
+export const wantsPickup = (r, pickup) => (ITEMS.includes(pickup.type) ? r.item !== pickup.type : pickup.type !== r.weapon);
+
+export function missileTarget(z, riders, skip) {
+  let best = null;
+  for (const r of riders) {
+    if (r.cop || r.fin || r.state !== 'riding' || skip(r.id)) continue;
+    if (r.z <= z || r.z - z > MISSILE.range) continue;
+    if (!best || r.z < best.z) best = r;
+  }
+  return best;
+}
+
+export const dodgesMissile = (r) => (r.alt || 0) > MISSILE.dodgeAlt || r.invuln > 0;
+
+export function missileHit(r) {
+  if (r.state !== 'riding') return false;
+  r.health = Math.max(0, r.health - MISSILE.dmg);
+  r.hurtT = 0.3;
+  r.hurtAge = 0;
+  r.tuck = false;
+  crash(r, 0.15);
+  return r.health <= 0 ? 'ko' : 'crash';
 }
 
 export function pedPos(p, t) {

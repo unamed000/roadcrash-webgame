@@ -299,6 +299,21 @@ export const sfx = {
     noiseBurst({ type: 'bandpass', q: 8, freq: 2600, freqEnd: 1600, peak: 0.35, attack: 0.03, decay: 0.9, start: t });
     tone({ type: 'triangle', freq: 500, freqEnd: 1100, peak: 0.12, attack: 0.05, decay: 0.5, start: t });
   },
+  launch: (vol = 1) => {
+    if (!ctx) return;
+    const t = now();
+    noiseBurst({ type: 'bandpass', q: 1.2, freq: 600, freqEnd: 3200, attack: 0.05, decay: 0.7, peak: 0.45 * vol, start: t });
+    tone({ type: 'sawtooth', freq: 220, freqEnd: 900, peak: 0.1 * vol, attack: 0.03, decay: 0.5, start: t });
+  },
+  explode: (vol = 1) => {
+    if (!ctx) return;
+    const t = now();
+    tone({ freq: 80, freqEnd: 25, peak: 1 * vol, decay: 0.6, start: t });
+    noiseBurst({ type: 'lowpass', freq: 3000, freqEnd: 150, peak: 1 * vol, decay: 1.2, start: t });
+    noiseBurst({ type: 'lowpass', freq: 600, peak: 0.6 * vol, attack: 0.1, decay: 0.8, start: t + 0.15 });
+  },
+  lock: (urgent) => ctx && tone({ type: 'square', freq: urgent ? 1760 : 1320, peak: 0.09, decay: 0.06 }),
+  whoosh: () => ctx && noiseBurst({ type: 'bandpass', q: 3, freq: 3000, freqEnd: 500, attack: 0.08, decay: 0.4, peak: 0.5 }),
   deny: () => ctx && tone({ type: 'square', freq: 160, freqEnd: 110, peak: 0.12, decay: 0.15 }),
   count: () => ctx && tone({ type: 'square', freq: 440, peak: 0.2, decay: 0.25 }),
   go: () => ctx && tone({ type: 'square', freq: 880, peak: 0.25, decay: 0.6 }),

@@ -172,8 +172,33 @@ function onMessage(m) {
     case 'item':
       if (game) {
         game.me.item = m.item;
-        sfx.loot();
+        if (m.kept) sfx.deny();
+        else sfx.loot();
       }
+      break;
+    case 'lock':
+      if (game) {
+        if (m.tg === net.you) {
+          game.lockedBy = m.id;
+          say('MISSILE LOCKED!', '#ff4030', 1.2);
+        }
+        if (m.by === net.you && !game.fired.has(m.id)) {
+          game.fired.add(m.id);
+          sfx.launch();
+        }
+      }
+      break;
+    case 'dodge':
+      if (game && m.by === net.you) {
+        sfx.whoosh();
+        say('DODGED!', '#5fbf3a', 1);
+      }
+      break;
+    case 'boom':
+      if (game) onBoom(m);
+      break;
+    case 'missileHit':
+      onMissileHit(m);
       break;
     case 'slick':
       if (game) {
@@ -298,7 +323,8 @@ function renderLobby() {
     : 'Anyone with this link can join while you are in the lobby.';
   const ul = $('players');
   ul.innerHTML = '';
-  for (let i = 0; i < G.MAX_PLAYERS; i++) {
+  const slots = Math.min(G.MAX_PLAYERS, lobby.players.length + 1);
+  for (let i = 0; i < slots; i++) {
     const p = lobby.players[i];
     const li = document.createElement('li');
     if (p) {
@@ -306,7 +332,7 @@ function renderLobby() {
       li.children[1].textContent = p.name;
     } else {
       li.className = 'empty';
-      li.textContent = 'Open slot';
+      li.textContent = `${G.MAX_PLAYERS - lobby.players.length} open slot${G.MAX_PLAYERS - lobby.players.length > 1 ? 's' : ''}`;
     }
     ul.appendChild(li);
   }
@@ -537,6 +563,11 @@ function startGame(m) {
     tags: [],
     fx: [],
     slicks: [],
+    missiles: [],
+    booms: [],
+    fired: new Set(),
+    lockedBy: null,
+    lockBeep: 0,
     revengeOn: null,
     revengeHits: 0,
     boxes: new Map(),
@@ -591,6 +622,41 @@ function onHit(m) {
     sfx.crash(0.8);
     say(`KNOCKED OUT by ${m.fromName}!`, '#e74c3c', 2.2);
   }
+}
+
+function onBoom(m) {
+  game.booms.push({ z: m.z, x: m.x, born: performance.now() });
+  if (m.tg !== net.you) {
+    spawnHitFx(m.tg, m.dmg, true, 'missile', 1);
+    sfx.explode(G.clamp(1 - Math.abs(m.z - game.me.z) / (G.SEG * 40), 0.15, 1));
+  }
+}
+
+function onMissileHit(m) {
+  if (!game || game.over) return;
+  const me = game.me;
+  game.lockedBy = null;
+  const res = G.missileHit(me);
+  if (!res) return;
+  spawnHitFx(me.id, G.MISSILE.dmg, true, 'missile', 1);
+  sfx.explode();
+  game.shake = 0.7;
+  game.flash = 0.35;
+  if (res === 'ko') {
+    const weapon = me.weapon;
+    me.weapon = 'none';
+    send({ t: 'ko', by: m.from, weapon });
+  } else {
+    send({ t: 'crash', cause: 'missile', by: m.from });
+  }
+  say(`BLOWN UP BY ${m.fromName.toUpperCase()}!`, '#e74c3c', 2);
+}
+
+function predictMissiles() {
+  const latest = game.snaps[game.snaps.length - 1];
+  if (!latest?.ms) return [];
+  const age = G.clamp((serverNow() - latest.ts) / 1000, 0, MAX_PREDICT_S);
+  return latest.ms.map((m) => ({ ...m, z: m.z + m.s * age }));
 }
 
 function raceTime() {
@@ -703,9 +769,13 @@ function update(dt) {
       else if (me.alt === 0 && me.stunT <= 0) noStamina();
     }
   }
-  if (pressed.oil && me.item === 'oil' && me.state === 'riding' && !me.fin) {
-    me.item = null;
-    send({ t: 'oil' });
+  if (pressed.oil && me.item && me.state === 'riding' && !me.fin) {
+    if (me.item === 'missile' && !G.missileTarget(me.z, game.remote, () => false)) {
+      sfx.deny();
+    } else {
+      me.item = null;
+      send({ t: 'use' });
+    }
   }
   pressed.atkL = pressed.atkR = pressed.atk = pressed.jump = pressed.oil = false;
 
@@ -757,7 +827,7 @@ function update(dt) {
       game.staminaFlash = 0.8;
     }
     const p = G.findPickup(me, track, (id) => (game.pickupUntil.get(id) || 0) <= sNow);
-    if (p && (p.type === 'oil' ? !me.item : p.type !== me.weapon)) {
+    if (p && G.wantsPickup(me, p)) {
       send({ t: 'pickup', id: p.id });
       game.pickupUntil.set(p.id, sNow + 1500);
     }
@@ -783,6 +853,7 @@ const FX_COLORS = {
   crowbar: ['#ffb040', '#ff7020', '#fff36b'],
   chain: ['#ffffff', '#c8d2e4', '#8a94a8'],
   baton: ['#ffffff', '#5aa0ff', '#2a5bd7'],
+  missile: ['#fff6c0', '#ff9020', '#e03020'],
 };
 
 function spawnHitFx(id, dmg, crit, weapon, side, mult = 1) {
@@ -1326,6 +1397,9 @@ function render() {
   const sNow = serverNow();
   for (const p of track.pickups) if ((game.pickupUntil.get(p.id) || 0) <= sNow) add(p.z, { pickup: p });
   for (const sl of game.slicks) add(sl.z, { slick: sl });
+  for (const m of game.missiles) add(m.z, { missile: m });
+  game.booms = game.booms.filter((b) => nowMs - b.born < 700);
+  for (const b of game.booms) add(b.z, { boom: b });
   add(me.z, { me: true });
 
   for (let i = n - 1; i > 0; i--) {
@@ -1355,6 +1429,10 @@ function render() {
       } else if (it.slick) {
         const img = S.oilSlickSprite();
         drawSprite(img, G.OIL.half * 2 * G.ROAD_W * 1.15, scale, cx + scale * it.slick.x * G.ROAD_W * (W / 2), cy, -0.5, -0.6, pr.clip);
+      } else if (it.missile) {
+        drawMissile(it.missile, cx + scale * it.missile.x * G.ROAD_W * (W / 2), cy, scale, pr.clip, nowMs);
+      } else if (it.boom) {
+        drawBoom(it.boom, cx + scale * it.boom.x * G.ROAD_W * (W / 2), cy, scale, pr.clip, nowMs);
       } else if (it.ped) {
         drawPedestrian(it, cx, cy, scale, pr.clip, nowMs);
       } else if (it.pickup) {
@@ -1386,6 +1464,79 @@ function render() {
     hud.fillRect(0, 0, HW, HH);
   }
   drawHud();
+}
+
+function drawMissile(m, px, py, scale, clip, nowMs) {
+  const unit = scale * (W / 2);
+  const img = S.missileSprite(Math.floor(nowMs / 60));
+  const lift = G.MISSILE.alt * unit;
+  if (py < clip) {
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    const sw = Math.max(1, 90 * unit);
+    ctx.fillRect(Math.round(px - sw / 2), Math.round(py - 1), Math.round(sw), Math.max(1, Math.round(sw * 0.12)));
+  }
+  drawSprite(img, img.width * S.BIKER_PX * 1.6, scale, px, py - lift, -0.5, -0.5, clip);
+}
+
+const BOOM_PUFFS = Array.from({ length: 9 }, (_, i) => ({ a: (i / 9) * Math.PI * 2, d: i ? 0.55 + (i % 3) * 0.18 : 0, r: i ? 0.45 + ((i * 7) % 4) * 0.08 : 0.7 }));
+
+function drawBoom(b, px, py, scale, clip, nowMs) {
+  const unit = scale * (W / 2);
+  const age = (nowMs - b.born) / 700;
+  const size = (90 + 260 * Math.sqrt(age)) * unit;
+  const cy = py - (150 + 200 * age) * unit;
+  if (size < 1 || cy - size > (clip || H)) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, clip || H);
+  ctx.clip();
+  const layers = age < 0.25 ? ['#ffffff', '#fff070', '#ffb030'] : age < 0.55 ? ['#ffd040', '#ff7020', '#c02010'] : ['#ff7020', '#602018', '#302020'];
+  layers.forEach((col, li) => {
+    ctx.fillStyle = col;
+    ctx.globalAlpha = age < 0.7 ? 1 : 1 - (age - 0.7) / 0.3;
+    const k = 1 - li * 0.3;
+    for (const p of BOOM_PUFFS) {
+      const r = Math.max(1, Math.round(size * p.r * k));
+      ctx.beginPath();
+      ctx.arc(Math.round(px + Math.cos(p.a) * p.d * size), Math.round(cy + Math.sin(p.a) * p.d * size * 0.7), r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  ctx.restore();
+}
+
+function missileWarning(dt) {
+  const me = game.me;
+  const m = game.missiles.find((x) => x.tg === me.id);
+  game.lockEta = null;
+  if (!m || me.state !== 'riding' || me.fin) return;
+  const eta = (me.z - m.z) / Math.max(G.SEG, m.s - me.speed);
+  if (eta < 0) return;
+  game.lockEta = eta;
+  game.lockBeep -= dt;
+  if (game.lockBeep <= 0) {
+    sfx.lock(eta < 0.5);
+    game.lockBeep = G.clamp(eta * 0.25, 0.06, 0.4);
+  }
+}
+
+function drawMissileWarning() {
+  const eta = game.lockEta;
+  if (eta == null) return;
+  const blink = Math.floor(performance.now() / (eta < 0.5 ? 60 : 150)) % 2;
+  const cx = HW / 2;
+  const y = 290;
+  const k = G.clamp(1 - eta / 3, 0, 1);
+  hud.fillStyle = 'rgba(0,0,0,0.6)';
+  hud.fillRect(cx - 110, y - 8, 220, 16);
+  hud.fillStyle = eta < 0.5 ? '#ff3020' : '#ff9020';
+  hud.fillRect(cx - 106, y - 4, Math.round(212 * k), 8);
+  if (blink) {
+    hud.imageSmoothingEnabled = false;
+    const icon = S.weaponSprite('missile');
+    hud.drawImage(icon, cx - 110 - icon.width * 3 - 8, y - icon.height * 1.5, icon.width * 3, icon.height * 3);
+  }
+  if (eta < 0.5 && blink) hudText('JUMP!', cx, y - 18, 28, '#ff3020', 'center');
 }
 
 function drawPickup(p, px, py, scale, clip, nowMs) {
@@ -1544,9 +1695,10 @@ function drawHud() {
     const icon = S.weaponSprite(me.weapon);
     hud.drawImage(icon, 262, HH - 74, icon.width * 3, icon.height * 3);
   }
-  if (me.item === 'oil') {
+  drawMissileWarning();
+  if (me.item) {
     hud.imageSmoothingEnabled = false;
-    const can = S.weaponSprite('oil');
+    const can = S.weaponSprite(me.item);
     hud.drawImage(can, 262, HH - 40, can.width * 3, can.height * 3);
     if (!IS_TOUCH) {
       hud.font = `8px ${PIXEL_FONT}`;
@@ -1555,7 +1707,10 @@ function drawHud() {
       hud.fillText('C', 262 + can.width * 3 + 4, HH - 18);
     }
   }
-  $('btnOil').classList.toggle('hidden', me.item !== 'oil');
+  const btnItem = $('btnOil');
+  btnItem.classList.toggle('hidden', !me.item);
+  const label = me.item === 'missile' ? 'FIRE' : 'OIL';
+  if (btnItem.textContent !== label) btnItem.textContent = label;
   const foe = nearestFoe();
   if (foe) {
     bar(HW - 248, HH - 58, 228, 12, foe.health / G.MAX_HEALTH, '#f08020', `${foe.name.toUpperCase()}${foe.weapon !== 'none' ? ' ' + foe.weapon.toUpperCase() : ''}`);
@@ -1600,6 +1755,8 @@ function frame(now) {
   last = now;
   if (game && !game.over) {
     game.remote = predictRemote(dt);
+    game.missiles = predictMissiles();
+    missileWarning(dt);
     updateTrails();
     acc += dt;
     while (acc >= STEP) {
